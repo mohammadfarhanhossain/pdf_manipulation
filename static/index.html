@@ -297,6 +297,41 @@
       font-weight: 700;
     }
     .thumb-card img { width: 100%; height: auto; display: block; border-radius: 4px; }
+
+    /* Drag & drop reorder visual feedback */
+    .thumb-card.dragging {
+      opacity: 0.5;
+      border-color: var(--primary);
+      transform: rotate(3deg);
+      box-shadow: var(--shadow);
+    }
+    .thumb-card.drop-target {
+      border-style: dashed;
+      border-color: var(--primary);
+      background: #fef2f2;
+    }
+    .reorder-hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+      margin-bottom: 8px;
+      padding: 6px;
+      background: #f3f4f6;
+      border-radius: 6px;
+    }
+    .del-page {
+      float: right;
+      color: #dc2626;
+      font-weight: 800;
+      cursor: pointer;
+      font-size: 0.85rem;
+      padding: 0 4px;
+      border-radius: 4px;
+      transition: background 0.15s;
+    }
+    .del-page:hover {
+      background: #fee2e2;
+    }
   </style>
 </head>
 <body>
@@ -341,9 +376,37 @@
         <div style="font-size:0.82rem; font-weight:700; color:#374151; margin-bottom:6px;">Working / Selected Pages Preview:</div>
         <div id="workingPreview" class="thumb-grid" style="margin-bottom:0; max-height:170px;"></div>
       </div>
+      <div id="sigCanvasWrap" style="display:none; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:0.85rem; font-weight:700;">Draw Your Signature:</span>
+          <button type="button" id="clearSigBtn" class="tab-btn" style="padding:3px 10px; font-size:0.78rem;">Clear</button>
+        </div>
+        <canvas id="sigCanvas" width="560" height="140" style="width:100%; height:140px; border:1px solid var(--border); border-radius:8px; background:#fff; cursor:crosshair; touch-action:none;"></canvas>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:end;">
+          <label style="font-size:.8rem;">Mode<select id="sigMode" style="display:block;padding:5px;"><option value="draw">Draw</option><option value="type">Type</option></select></label>
+          <label style="font-size:.8rem;">Ink color<input id="sigColor" type="color" value="#111827" style="display:block;width:48px;height:30px;padding:1px;"></label>
+          <label style="font-size:.8rem;">Pen width<input id="sigPenWidth" type="range" min="1" max="12" value="3" style="display:block;"></label>
+          <label id="sigTextLabel" style="display:none;font-size:.8rem;">Typed signature<input id="sigText" type="text" placeholder="Your name" style="display:block;padding:5px;"></label>
+          <label id="sigFontLabel" style="display:none;font-size:.8rem;">Style<select id="sigFont" style="display:block;padding:5px;"><option value="cursive">Cursive</option><option value="serif">Serif</option><option value="sans-serif">Sans</option></select></label>
+        </div>
+      </div>
+      <div id="signPlacementWrap" style="display:none; margin-bottom:14px;">
+        <div style="font-size:0.85rem;font-weight:700;margin-bottom:6px;">Drag signature on the page preview:</div>
+        <div id="signPlacement" style="position:relative;max-width:560px;margin:auto;border:1px solid var(--border);background:#f3f4f6;overflow:hidden;touch-action:none;">
+          <img id="signPageImage" style="display:block;width:100%;height:auto;" alt="Selected PDF page" />
+          <img id="signOverlay" style="position:absolute;left:75%;top:85%;width:22%;transform:translate(-50%,-50%);cursor:move;touch-action:none;user-select:none;" alt="Signature placement" />
+        </div>
+      </div>
       <div class="options" id="optionsContainer"></div>
-      <button class="btn-primary" id="runBtn">Process & Download</button>
+      <button class="btn-primary" id="runBtn">Process</button>
       <div class="status" id="statusMsg"></div>
+      <div id="resultPreviewWrap" style="display:none; margin-top:16px; border:1px solid var(--border); border-radius:10px; padding:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <strong style="font-size:0.9rem;">Result Preview</strong>
+          <a id="downloadResultBtn" class="tab-btn active" style="text-decoration:none; padding:6px 14px; font-size:0.85rem;">⬇️ Download</a>
+        </div>
+        <div id="resultPreviewBody"></div>
+      </div>
     </div>
   </div>
 
@@ -435,6 +498,23 @@
       ]},
       { id: "unlock", cat: "security", icon: "🔓", title: "Unlock PDF", desc: "Remove PDF password security.", endpoint: "/api/unlock", multi: false, accept: ".pdf", fields: [
         { name: "password", label: "Current Password", type: "password", placeholder: "Enter PDF password" }
+      ]},
+      { id: "ocr", cat: "convert", icon: "🔍", title: "OCR PDF", desc: "Extract text from scanned PDFs (English / Bengali).", endpoint: "/api/ocr", multi: false, accept: ".pdf", fields: [
+        { name: "lang", label: "Language", type: "select", options: [["eng","English"],["ben","Bengali"],["eng+ben","English + Bengali"]] }
+      ]},
+      { id: "sign", cat: "security", icon: "✍️", title: "Sign PDF", desc: "Draw your signature and stamp it onto any PDF page.", endpoint: "/api/sign", multi: false, accept: ".pdf", hasSigCanvas: true, fields: [
+        { name: "page_num", label: "Page Number", type: "number", value: 1 },
+        { name: "pages", label: "Page Range (optional, e.g. 1-3, 5)", type: "text", placeholder: "Leave blank for Page Number" },
+        { name: "pos_preset", label: "Initial Position", type: "select", options: [["75,85","Bottom Right"],["25,85","Bottom Left"],["50,85","Bottom Center"],["50,50","Center"],["75,15","Top Right"]] },
+        { name: "width_pct", label: "Signature Size (%)", type: "range", value: 22, min: 5, max: 100, step: 1 }
+      ]},
+      { id: "compare", cat: "optimize", icon: "⚖️", title: "Compare PDF", desc: "Compare 2 PDFs side-by-side and highlight differences.", endpoint: "/api/compare", multi: true, accept: ".pdf", fields: [] },
+      { id: "redact", cat: "security", icon: "⬛", title: "Redact PDF", desc: "Permanently black out sensitive text (phone, NID, email).", endpoint: "/api/redact", multi: false, accept: ".pdf", fields: [
+        { name: "terms", label: "Text to Redact (comma-separated)", type: "text", placeholder: "e.g. 01700000000, secret@mail.com" }
+      ]},
+      { id: "batch", cat: "optimize", icon: "📦", title: "Batch Process", desc: "Compress, watermark, protect, or repair many PDFs at once (ZIP).", endpoint: "/api/batch", multi: true, accept: ".pdf", fields: [
+        { name: "action", label: "Batch Action", type: "select", options: [["compress","Compress All"],["watermark","Watermark All"],["protect","Protect All (Password)"],["repair","Repair All"]] },
+        { name: "param", label: "Parameter (level / watermark text / password)", type: "text", placeholder: "medium / CONFIDENTIAL / password" }
       ]}
     ];
 
@@ -447,12 +527,78 @@
     const thumbPreview = document.getElementById("thumbPreview");
     const workingPreviewWrap = document.getElementById("workingPreviewWrap");
     const workingPreview = document.getElementById("workingPreview");
+    const sigCanvasWrap = document.getElementById("sigCanvasWrap");
+    const signPlacementWrap = document.getElementById("signPlacementWrap");
+    const signPlacement = document.getElementById("signPlacement");
+    const signPageImage = document.getElementById("signPageImage");
+    const signOverlay = document.getElementById("signOverlay");
+    const sigCanvas = document.getElementById("sigCanvas");
+    const sigCtx = sigCanvas.getContext("2d");
+    const sigMode = document.getElementById("sigMode");
+    const sigColor = document.getElementById("sigColor");
+    const sigPenWidth = document.getElementById("sigPenWidth");
+    const sigText = document.getElementById("sigText");
+    const sigFont = document.getElementById("sigFont");
+    const sigTextLabel = document.getElementById("sigTextLabel");
+    const sigFontLabel = document.getElementById("sigFontLabel");
     const optionsContainer = document.getElementById("optionsContainer");
+
+    let drawing = false;
+    sigCtx.lineWidth = 3;
+    sigCtx.lineCap = "round";
+    sigCtx.strokeStyle = "#111827";
+    function renderTypedSignature() {
+      sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height);
+      sigCtx.fillStyle = sigColor.value;
+      sigCtx.font = `52px ${sigFont.value}`;
+      sigCtx.textAlign = "center";
+      sigCtx.textBaseline = "middle";
+      sigCtx.fillText(sigText.value || "Signature", sigCanvas.width / 2, sigCanvas.height / 2);
+      signOverlay.src = sigCanvas.toDataURL("image/png");
+    }
+    function updateSignatureMode() {
+      const typed = sigMode.value === "type";
+      sigTextLabel.style.display = typed ? "block" : "none";
+      sigFontLabel.style.display = typed ? "block" : "none";
+      sigCanvas.style.cursor = typed ? "default" : "crosshair";
+      if (typed) renderTypedSignature();
+    }
+    sigMode.onchange = updateSignatureMode;
+    sigColor.oninput = () => { sigCtx.strokeStyle = sigColor.value; if (sigMode.value === "type") renderTypedSignature(); };
+    sigPenWidth.oninput = () => { sigCtx.lineWidth = Number(sigPenWidth.value); };
+    sigText.oninput = renderTypedSignature;
+    sigFont.onchange = renderTypedSignature;
+    function getSigPos(e) {
+      const r = sigCanvas.getBoundingClientRect();
+      const t = e.touches ? e.touches[0] : e;
+      return { x: (t.clientX - r.left) * (sigCanvas.width / r.width), y: (t.clientY - r.top) * (sigCanvas.height / r.height) };
+    }
+    sigCanvas.addEventListener("pointerdown", e => { if (sigMode.value === "type") return; drawing = true; const p = getSigPos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x, p.y); });
+    sigCanvas.addEventListener("pointermove", e => { if (!drawing || sigMode.value === "type") return; const p = getSigPos(e); sigCtx.lineTo(p.x, p.y); sigCtx.stroke(); signOverlay.src = sigCanvas.toDataURL("image/png"); });
+    window.addEventListener("pointerup", () => { drawing = false; });
+    document.getElementById("clearSigBtn").onclick = () => { sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height); if (sigMode.value === "type") renderTypedSignature(); };
+    let draggingSignature = false;
+    signOverlay.addEventListener("pointerdown", e => { if (activeTool?.id !== "sign") return; draggingSignature = true; signOverlay.setPointerCapture(e.pointerId); e.preventDefault(); });
+    signOverlay.addEventListener("pointermove", e => {
+      if (!draggingSignature) return;
+      const r = signPlacement.getBoundingClientRect();
+      signPlacementState.x = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+      signPlacementState.y = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
+      signOverlay.style.left = `${signPlacementState.x}%`;
+      signOverlay.style.top = `${signPlacementState.y}%`;
+    });
+    signOverlay.addEventListener("pointerup", () => { draggingSignature = false; });
     const runBtn = document.getElementById("runBtn");
     const statusMsg = document.getElementById("statusMsg");
+    const resultPreviewWrap = document.getElementById("resultPreviewWrap");
+    const resultPreviewBody = document.getElementById("resultPreviewBody");
+    const downloadResultBtn = document.getElementById("downloadResultBtn");
+    let lastResultUrl = null;
 
     let activeTool = null;
     let selectedFiles = [];
+    let signPlacementState = { x: 75, y: 85 };
+    let signPageThumbs = new Map();
 
     function renderGrid(cat = "all") {
       grid.innerHTML = "";
@@ -485,8 +631,17 @@
       thumbPreview.innerHTML = "";
       workingPreviewWrap.style.display = "none";
       workingPreview.innerHTML = "";
+      sigCanvasWrap.style.display = tool.hasSigCanvas ? "block" : "none";
+      signPlacementWrap.style.display = tool.hasSigCanvas ? "block" : "none";
+      signPageImage.removeAttribute("src");
+      signOverlay.removeAttribute("src");
+      signPlacementState = { x: 75, y: 85 };
+      if (tool.hasSigCanvas) sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height);
       statusMsg.textContent = "";
       statusMsg.className = "status";
+      resultPreviewWrap.style.display = "none";
+      resultPreviewBody.innerHTML = "";
+      if (lastResultUrl) { URL.revokeObjectURL(lastResultUrl); lastResultUrl = null; }
 
       optionsContainer.innerHTML = "";
       tool.fields.forEach(f => {
@@ -504,15 +659,24 @@
             opt.textContent = txt;
             sel.appendChild(opt);
           });
+          if (f.name === "pos_preset") sel.onchange = () => { const [x, y] = sel.value.split(",").map(Number); signPlacementState = { x, y }; signOverlay.style.left = `${x}%`; signOverlay.style.top = `${y}%`; };
           div.appendChild(sel);
         } else {
           const inp = document.createElement("input");
           inp.type = f.type;
           inp.name = f.name;
           if (f.value !== undefined) inp.value = f.value;
+          if (f.min !== undefined) inp.min = f.min;
+          if (f.max !== undefined) inp.max = f.max;
           if (f.placeholder) inp.placeholder = f.placeholder;
           if (f.step) inp.step = f.step;
           div.appendChild(inp);
+          if (f.type === "range") {
+            const value = document.createElement("output");
+            value.textContent = `${f.value}%`;
+            inp.oninput = () => { value.textContent = `${inp.value}%`; signOverlay.style.width = `${inp.value}%`; };
+            div.appendChild(value);
+          }
         }
         optionsContainer.appendChild(div);
       });
@@ -567,6 +731,13 @@
             const selectedPages = new Set();
             const thumbMap = new Map();
             info.thumbnails.forEach(t => thumbMap.set(t.page, t.thumbnail));
+            signPageThumbs = thumbMap;
+            if (activeTool.id === "sign") {
+              const pageInput = optionsContainer.querySelector('input[name="page_num"]');
+              const page = Number(pageInput?.value || 1);
+              signPageImage.src = thumbMap.get(page) || info.thumbnails[0]?.thumbnail || "";
+              signOverlay.src = sigCanvas.toDataURL("image/png");
+            }
 
             function parsePagesExpr(expr) {
               const out = [];
@@ -606,23 +777,96 @@
               workingPreviewWrap.style.display = "block";
             }
 
+            if (activeTool.id === "organize") {
+              const hint = document.createElement("div");
+              hint.className = "reorder-hint";
+              hint.textContent = "👉 Drag pages to reorder · Click ✕ to remove a page";
+              thumbPreview.parentElement.insertBefore(hint, thumbPreview);
+            }
+
+            let dragSrc = null;
+            let dropTarget = null;
+
+            const setDropTarget = (card, isTarget) => {
+              if (isTarget) {
+                card.classList.add("drop-target");
+                dropTarget = card;
+              } else if (card === dropTarget) {
+                card.classList.remove("drop-target");
+                dropTarget = null;
+              }
+            };
+
             info.thumbnails.forEach(t => {
               const card = document.createElement("div");
               card.className = "thumb-card";
-              card.innerHTML = `<img src="${t.thumbnail}" alt="Page ${t.page}"><div>Page ${t.page}</div>`;
-              card.onclick = () => {
-                if (selectedPages.has(t.page)) {
-                  selectedPages.delete(t.page);
-                  card.classList.remove("selected");
-                } else {
-                  selectedPages.add(t.page);
-                  card.classList.add("selected");
-                }
-                const sorted = Array.from(selectedPages).sort((a, b) => a - b);
-                const rangeInput = optionsContainer.querySelector('input[name="ranges"], input[name="pages"], input[name="page_order"]');
-                if (rangeInput) rangeInput.value = sorted.join(", ");
-                updateWorkingPreview();
-              };
+              card.dataset.page = t.page;
+              card.draggable = activeTool.id === "organize";
+              const delBtn = activeTool.id === "organize" ? `<span class="del-page">✕</span>` : "";
+              card.innerHTML = `${delBtn}<img src="${t.thumbnail}" alt="Page ${t.page}"><div>Page ${t.page}</div>`;
+
+              if (activeTool.id === "organize") {
+                const applyOrder = () => {
+                  const orderInput = optionsContainer.querySelector('input[name="page_order"]');
+                  if (orderInput) {
+                    orderInput.value = Array.from(thumbPreview.querySelectorAll(".thumb-card")).map(c => c.dataset.page).join(", ");
+                    updateWorkingPreview();
+                  }
+                };
+
+                card.querySelector(".del-page").onclick = e => {
+                  e.stopPropagation();
+                  card.remove();
+                  applyOrder();
+                };
+
+                card.ondragstart = e => {
+                  dragSrc = card;
+                  card.classList.add("dragging");
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", t.page);
+                };
+                card.ondragend = () => {
+                  card.classList.remove("dragging");
+                  if (dropTarget) setDropTarget(dropTarget, false);
+                  dragSrc = null;
+                  dropTarget = null;
+                };
+                card.ondragover = e => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragSrc && dragSrc !== card) setDropTarget(card, true);
+                };
+                card.ondragleave = e => {
+                  if (e.target === card || card.contains(e.relatedTarget)) setDropTarget(card, false);
+                };
+                card.ondrop = e => {
+                  e.preventDefault();
+                  if (dragSrc && dragSrc !== card) {
+                    if (dropTarget) setDropTarget(dropTarget, false);
+                    if (card.compareDocumentPosition(dragSrc) & Node.DOCUMENT_POSITION_PRECEDING) {
+                      card.before(dragSrc);
+                    } else {
+                      card.after(dragSrc);
+                    }
+                    applyOrder();
+                  }
+                };
+              } else {
+                card.onclick = () => {
+                  if (selectedPages.has(t.page)) {
+                    selectedPages.delete(t.page);
+                    card.classList.remove("selected");
+                  } else {
+                    selectedPages.add(t.page);
+                    card.classList.add("selected");
+                  }
+                  const sorted = Array.from(selectedPages).sort((a, b) => a - b);
+                  const rangeInput = optionsContainer.querySelector('input[name="ranges"], input[name="pages"], input[name="page_order"]');
+                  if (rangeInput) rangeInput.value = sorted.join(", ");
+                  updateWorkingPreview();
+                };
+              }
               thumbPreview.appendChild(card);
             });
             thumbPreview.style.display = "grid";
@@ -634,6 +878,8 @@
             if (rangeInput) {
               rangeInput.addEventListener("input", updateWorkingPreview);
             }
+            const pageInput = optionsContainer.querySelector('input[name="page_num"]');
+            if (pageInput && activeTool.id === "sign") pageInput.addEventListener("input", () => { signPageImage.src = thumbMap.get(Number(pageInput.value)) || signPageImage.src; });
             updateWorkingPreview();
           }
         } catch (_) {}
@@ -673,6 +919,11 @@
       optionsContainer.querySelectorAll("input, select").forEach(el => {
         fd.append(el.name, el.value);
       });
+      if (activeTool.hasSigCanvas) {
+        fd.append("sig_data_url", sigCanvas.toDataURL("image/png"));
+        fd.set("x_pct", String(signPlacementState.x));
+        fd.set("y_pct", String(signPlacementState.y));
+      }
 
       try {
         const res = await fetch(activeTool.endpoint, { method: "POST", body: fd });
@@ -685,16 +936,28 @@
         const match = disp.match(/filename="([^"]+)"/);
         const filename = match ? match[1] : "output.pdf";
 
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        if (lastResultUrl) URL.revokeObjectURL(lastResultUrl);
+        lastResultUrl = URL.createObjectURL(blob);
+        downloadResultBtn.href = lastResultUrl;
+        downloadResultBtn.download = filename;
 
-        statusMsg.textContent = `Done! Downloaded ${filename}`;
+        resultPreviewBody.innerHTML = "";
+        const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+        if (ctype.includes("pdf")) {
+          resultPreviewBody.innerHTML = `<iframe src="${lastResultUrl}" style="width:100%; height:360px; border:none; border-radius:8px;"></iframe>`;
+        } else if (ctype.startsWith("image/")) {
+          resultPreviewBody.innerHTML = `<img src="${lastResultUrl}" style="max-width:100%; max-height:360px; border-radius:8px; display:block; margin:auto;" />`;
+        } else if (ctype.includes("html")) {
+          resultPreviewBody.innerHTML = `<iframe src="${lastResultUrl}" style="width:100%; height:360px; border:none; border-radius:8px; background:#fff;"></iframe>`;
+        } else if (ctype.includes("text/plain")) {
+          const txt = await blob.text();
+          resultPreviewBody.innerHTML = `<pre style="max-height:260px; overflow:auto; font-size:0.82rem; white-space:pre-wrap; padding:8px; background:#f8fafc; color:#111827; border-radius:8px;">${txt.replace(/</g, "&lt;")}</pre>`;
+        } else {
+          resultPreviewBody.innerHTML = `<p style="font-size:0.9rem; color:var(--muted);">Archive ready: <strong>${filename}</strong> (${(blob.size / 1024).toFixed(1)} KB)</p>`;
+        }
+        resultPreviewWrap.style.display = "block";
+
+        statusMsg.textContent = `Ready! Preview below or click Download (${filename})`;
         statusMsg.className = "status success";
       } catch (err) {
         statusMsg.textContent = err.message;

@@ -461,3 +461,145 @@ def crop_pdf(
     doc.save(buf, garbage=3, deflate=True)
     doc.close()
     return buf.getvalue()
+
+
+def ocr_pdf(pdf_bytes: bytes, lang: str = "eng") -> Tuple[bytes, str, str]:
+    """Extract text from scanned PDF using pytesseract if available, else PyMuPDF text."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    parts = []
+    try:
+        import pytesseract
+        has_tess = True
+    except ImportError:
+        has_tess = False
+
+    for i, page in enumerate(doc):
+        text = page.get_text("text").strip()
+        if not text and has_tess:
+            pix = page.get_pixmap(dpi=200)
+            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            text = pytesseract.image_to_string(img, lang=lang).strip()
+        parts.append(f"--- Page {i+1} ---\n{text}")
+    doc.close()
+    return "\n\n".join(parts).encode("utf-8"), "ocr_extracted.txt", "text/plain"
+
+
+def sign_pdf(
+    pdf_bytes: bytes,
+    sig_data_url: str,
+    page_num: int = 1,
+    pages: str = "",
+    x_pct: float = 70.0,
+    y_pct: float = 80.0,
+    width_pct: float = 20.0,
+) -> bytes:
+    """Stamp a drawn/uploaded PNG signature onto a PDF page."""
+    import base64
+
+    if "," in sig_data_url:
+        sig_data_url = sig_data_url.split(",", 1)[1]
+    sig_bytes = base64.b64decode(sig_data_url)
+
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    indices = parse_page_ranges(pages, len(doc)) if pages.strip() else [max(0, min(len(doc) - 1, page_num - 1))]
+    for idx in indices:
+        page = doc[idx]
+        r = page.rect
+        w = r.width * (width_pct / 100.0)
+        h = w * 0.45
+        x0 = r.width * (x_pct / 100.0) - w / 2
+        y0 = r.height * (y_pct / 100.0) - h / 2
+        rect = fitz.Rect(x0, y0, x0 + w, y0 + h)
+        page.insert_image(rect, stream=sig_bytes, keep_proportion=True)
+
+    buf = io.BytesIO()
+    doc.save(buf, garbage=3, deflate=True)
+    doc.close()
+    return buf.getvalue()
+
+
+def compare_pdfs(pdf1_bytes: bytes, pdf2_bytes: bytes) -> bytes:
+    """Compare two PDFs line-by-line and return an HTML diff report."""
+    import difflib
+
+    d1 = fitz.open(stream=pdf1_bytes, filetype="pdf")
+    d2 = fitz.open(stream=pdf2_bytes, filetype="pdf")
+    t1 = [f"[Page {i+1}] {line}" for i, p in enumerate(d1) for line in p.get_text("text").splitlines()]
+    t2 = [f"[Page {i+1}] {line}" for i, p in enumerate(d2) for line in p.get_text("text").splitlines()]
+    d1.close()
+    d2.close()
+
+    html_diff = difflib.HtmlDiff(wrapcolumn=90).make_file(
+        t1, t2, fromdesc="PDF 1 (Original)", todesc="PDF 2 (Modified)"
+    )
+    return html_diff.encode("utf-8")
+
+
+def redact_pdf(pdf_bytes: bytes, terms: str) -> bytes:
+    """Permanently redact (black out) comma-separated text terms across all pages."""
+    keywords = [t.strip() for t in terms.split(",") if t.strip()]
+    if not keywords:
+        raise ValueError("Please provide at least one text/term to redact.")
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    for page in doc:
+        for kw in keywords:
+            for rect in page.search_for(kw):
+                page.add_redact_annot(rect, fill=(0, 0, 0))
+        page.apply_redactions()
+    buf = io.BytesIO()
+    doc.save(buf, garbage=4, deflate=True)
+    doc.close()
+    return buf.getvalue()
+
+
+def add_text_overlay(
+    pdf_bytes: bytes,
+    text: str = "OVERLAY",
+    x: float = 100,
+    y: float = 100,
+    font_size: int = 12,
+    font_color: Tuple[float, float, float] = (0, 0, 0),
+    pages: str = "",
+) -> bytes:
+    """Add a text overlay to specified (or all) pages of a PDF.
+
+    pages: comma-separated 1-based page numbers/ranges (e.g. '1-3, 5'). Empty = all pages.
+    """
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    indices = parse_page_ranges(pages, len(doc)) if pages.strip() else list(range(len(doc)))
+    for idx in indices:
+        page = doc[idx]
+        page.insert_text(
+            fitz.Point(x, y),
+            text,
+            fontname="helv",
+            fontsize=font_size,
+            color=font_color,
+        )
+    buf = io.BytesIO()
+    doc.save(buf, garbage=3, deflate=True)
+    doc.close()
+    return buf.getvalue()
+
+
+def batch_process(
+    files: List[Tuple[str, bytes]],
+    action: str = "compress",
+    param: str = "",
+) -> bytes:
+    """Apply compress, watermark, protect, or repair to multiple PDFs and return a ZIP."""
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fname, data in files:
+            if action == "compress":
+                out = compress_pdf(data, level=param or "medium")
+            elif action == "watermark":
+                out = watermark_pdf(data, text=param or "CONFIDENTIAL")
+            elif action == "protect":
+                if not param:
+                    raise ValueError("Password is required for batch protect.")
+                out = protect_pdf(data, password=param)
+            else:
+                out = repair_pdf(data)
+            zf.writestr(f"processed_{fname}", out)
+    return zip_buf.getvalue()
