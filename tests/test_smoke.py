@@ -182,7 +182,9 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         doc = fitz.open(stream=body, filetype="pdf")
         text = "".join(page.get_text("text") for page in doc)
-        self.assertIn(bn, text)
+        # Extraction spacing differs between the reportlab path (local) and
+        # LibreOffice path (CI/Docker); compare whitespace-insensitively.
+        self.assertIn("".join(bn.split()), "".join(text.split()))
         self.assertEqual(text.count("word"), 60)
 
     def test_images_to_pdf_exif_orientation(self):
