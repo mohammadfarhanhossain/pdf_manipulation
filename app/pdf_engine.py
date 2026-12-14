@@ -42,7 +42,7 @@ import pdfplumber
 from docx import Document
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
-from reportlab.lib.pagesizes import A4, letter
+from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -96,19 +96,6 @@ def get_pdf_info(pdf_bytes: bytes, max_thumbs: int = 200) -> dict:
     }
     doc.close()
     return info
-
-
-def merge_pdfs(files_bytes: List[bytes]) -> bytes:
-    """Merge multiple PDFs into a single PDF."""
-    out = fitz.open()
-    for b in files_bytes:
-        src = fitz.open(stream=b, filetype="pdf")
-        out.insert_pdf(src)
-        src.close()
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
-    out.close()
-    return buf.getvalue()
 
 
 def merge_pdfs_path(paths: List[str], out_path: str) -> str:
@@ -244,32 +231,6 @@ def rotate_pdf(pdf_bytes: bytes, angle: int = 90, pages: str = "") -> bytes:
     doc.save(buf, garbage=3, deflate=True)
     doc.close()
     return buf.getvalue()
-
-
-def pdf_to_images(
-    pdf_bytes: bytes, fmt: str = "jpg", dpi: int = 150
-) -> Tuple[bytes, str, str]:
-    """Convert PDF pages to JPG or PNG. Returns single image or ZIP."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    zoom = dpi / 72.0
-    mat = fitz.Matrix(zoom, zoom)
-    ext = "jpg" if fmt.lower() in ("jpg", "jpeg") else "png"
-    media = "image/jpeg" if ext == "jpg" else "image/png"
-
-    if len(doc) == 1:
-        pix = doc[0].get_pixmap(matrix=mat)
-        img_bytes = pix.tobytes("jpeg" if ext == "jpg" else "png")
-        doc.close()
-        return img_bytes, f"page_1.{ext}", media
-
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for i, page in enumerate(doc):
-            pix = page.get_pixmap(matrix=mat)
-            img_bytes = pix.tobytes("jpeg" if ext == "jpg" else "png")
-            zf.writestr(f"page_{i+1}.{ext}", img_bytes)
-    doc.close()
-    return zip_buf.getvalue(), f"pdf_images_{ext}.zip", "application/zip"
 
 
 def pdf_to_images_path(in_path: str, out_base: str, fmt: str = "jpg", dpi: int = 150) -> Tuple[str, str, str]:
@@ -1202,10 +1163,6 @@ def summarize_pdf(pdf_bytes: bytes, max_sentences: int = 5) -> Tuple[bytes, str,
     Extractive mode ranks sentences by word frequency (EN/BN) and works
     fully offline. Returns (txt_bytes, filename, media_type).
     """
-    import math
-    import re
-    from collections import Counter
-
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     page_count = len(doc)
     full_text = "\n".join(page.get_text("text") for page in doc)
@@ -1324,12 +1281,6 @@ def _extract_chunks(source, is_path: bool = False, chunk_words: int = 180, overl
                 break
     doc.close()
     return chunks, total_chars, page_count
-
-
-def _chunk_pages(pdf_bytes: bytes, chunk_words: int = 180, overlap: int = 40):
-    """Backward-compatible wrapper: (chunks, total_chars) from bytes."""
-    chunks, total_chars, _ = _extract_chunks(pdf_bytes, False, chunk_words, overlap)
-    return chunks, total_chars
 
 
 def _tfidf_index(chunks):
