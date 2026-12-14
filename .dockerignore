@@ -1,0 +1,15 @@
+.git
+.venv
+__pycache__
+*.py[cod]
+storage
+certs
+*.db
+*.pem
+tests
+wheel_tmp
+mem_tmp
+https_tmp
+tmp*
+pdfm_*
+*.log

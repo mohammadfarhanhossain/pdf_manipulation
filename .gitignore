@@ -4,3 +4,9 @@ __pycache__/
 *.log
 .DS_Store
 pip-*/
+pdfmanip.db
+storage/
+wheel_tmp/
+certs/
+pdfm-u2net/
+wheel_tmp/

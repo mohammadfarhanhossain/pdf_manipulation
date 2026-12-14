@@ -1,0 +1,190 @@
+# PDF Manipulator — Multi-User (local/LAN)
+
+FastAPI + PyMuPDF app with a single-page frontend (`static/index.html`).
+All processing is local; files are stored per-user on disk.
+**Bind to localhost/LAN only — do not expose to the public internet
+without TLS/reverse-proxy hardening.** No upload-size, storage, or
+concurrency limits by default (see Configuration to re-enable any).
+
+## Run
+
+```powershell
+cd "C:\Automation_project\pdf manipulation"
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000 , register an account (password min. 6 characters;
+changeable via `POST /api/change-password`), and use the tools.
+Page previews show thumbnails for the first 200 pages by default
+(`PDFM_MAX_THUMBS=0` = all pages).
+Multi-worker also works (sessions are DB-backed):
+`uvicorn app.main:app --workers 2`.
+
+### HTTPS (recommended for login)
+
+```powershell
+.venv\Scripts\python gen_cert.py   # writes certs/cert.pem + certs/key.pem (gitignored)
+.venv\Scripts\python -m uvicorn app.main:app --host 0.0.0.0 --port 8443 `
+  --ssl-keyfile certs/key.pem --ssl-certfile certs/cert.pem
+```
+
+Then open https://127.0.0.1:8443 or https://<LAN-IP>:8443 and log in
+there. The cert is self-signed for localhost + this machine's LAN IP, so
+browsers show a one-time warning — accept it. CORS allows http/https
+from localhost and private LAN addresses (plus `PDFM_EXTRA_ORIGINS`).
+
+## Deploy (Docker / VPS)
+
+```bash
+docker compose up -d --build
+# app on http://localhost:8000 — data persists in ./data (DB + storage)
+```
+
+The image includes Tesseract (eng+ben) and LibreOffice
+(Office→PDF). For a public domain, put a reverse proxy with automatic
+HTTPS (e.g. Caddy) in front and set `PDFM_EXTRA_ORIGINS` to your domain.
+Do not expose the raw app port beyond your own network/VPN without TLS.
+
+New tools: **Resize/Convert Image**, **Passport Photo** (35×45 mm,
+face-aware crop, 4×6 print sheet), **PowerPoint/Office→PDF**
+(PPTX/XLSX/DOCX via LibreOffice; basic PPTX layout fallback without it),
+**Fill PDF Form** (AcroForm JSON values; list fields with
+`POST /api/form-fields`), **✨ AI Summarize PDF** (LLM if configured,
+else offline extractive), **✨ Remove Image Background** (`rembg`;
+model downloads ~170 MB on first use), and **💬 Chat with PDF (AI RAG)**
+(below — now multi-document + optional semantic embeddings).
+
+## Chat with PDF — RAG architecture
+
+`POST /api/chat-pdf` (UI: ✨ AI Tools → Chat with PDF):
+
+1. **Chunk** the PDF's text per page (180-word chunks, 40-word overlap).
+2. **Retrieve** the top-5 relevant chunks locally with TF-IDF cosine
+   similarity (stdlib only, works offline, EN/BN). If an embeddings
+   endpoint is configured (`PDFM_EMBED_BASE_URL` or the local-LLM base
+   URL — e.g. Ollama `nomic-embed-text` via `/api/embed`), chunk
+   embeddings are stored in the index and retrieval becomes **hybrid**
+   (½ TF-IDF + ½ dense cosine), which also matches paraphrase/synonym
+   questions that share no keywords with the document. Chat accepts
+   **multiple documents** at once (upload several PDFs; answers cite
+   `document p.N`).
+3. **Generate** the answer from those passages only, with `[p.N]` citations:
+   - **Local LLM (preferred, private):** set
+     `PDFM_LLM_BASE_URL=http://localhost:11434/v1` (Ollama) and
+     `PDFM_LLM_MODEL=qwen3:4b` (any OpenAI-compatible endpoint works).
+   - **Gemini API:** set `GEMINI_API_KEY` (and optionally
+     `PDFM_GEMINI_MODEL`, default `gemini-2.0-flash`).
+   - **Offline fallback:** if neither is configured (or the call fails),
+     the answer is the top retrieved passages verbatim — mode is reported
+     in the response and in the UI. Follow-up context (`history`) is used
+     by LLM modes; offline retrieval uses the current question only.
+
+**Upload-once flow (for large PDFs):** the chat UI first calls
+`POST /api/chat-pdf/upload` — the file is streamed to disk (never fully
+loaded in RAM), opened by path (mmap), chunked, and its TF-IDF index is
+saved next to the stored PDF (`<stored>.index.json`) plus an in-memory
+LRU cache (`PDFM_CHAT_CACHE_DOCS`, default 10). Every following question
+sends only `{doc_id, question}` — no re-upload, no re-indexing, and it
+works even if the server restarted (index reloads from disk; missing
+index files are rebuilt automatically from the stored PDF). The stateless
+`POST /api/chat-pdf` with a fresh file upload still works too.
+Measured on a 53 MB / 100-page file: upload+index peak RAM +49 MB
+(disk-spool + path) vs +91 MB for the old bytes/re-index-every-time mode.
+Answers are in the question's language.
+Set `PDFM_LLM_TIMEOUT` (seconds, default 120) for slow local models.
+
+## Optional: real OCR (scanned pages)
+
+OCR needs the `tesseract` binary in addition to `pytesseract`:
+
+```powershell
+winget install --id UB-Mannheim.TesseractOCR --exact `
+  --accept-package-agreements --accept-source-agreements
+```
+
+English works out of the box after install. For Bengali (`ben` /
+`eng+ben` in the OCR tool), copy `ben.traineddata` (from
+https://github.com/tesseract-ocr/tessdata) plus `eng.traineddata` and
+`osd.traineddata` into `%LOCALAPPDATA%\Tesseract-OCR\tessdata\` and set
+the User env var `TESSDATA_PREFIX` to that `tessdata` directory
+(it must point **at** the `tessdata` folder, not its parent).
+Restart the terminal/server afterwards. Without the binary, OCR still
+returns embedded text and notes where OCR was unavailable.
+
+## Chat sessions, streaming, admin, signing
+
+- **Streaming chat:** `POST /api/chat-pdf/stream` (SSE: `sources` → `mode`
+  → `token`* → `done`), used by the chat UI. Local LLM and Gemini both
+  stream token-by-token; offline mode streams the extractive answer.
+- **Chat sessions:** conversations persist in the DB
+  (`POST/GET /api/chat/sessions`, `GET/DELETE /api/chat/sessions/{id}`,
+  `POST /api/chat/sessions/{id}/messages`). The UI has a session picker;
+  history is loaded from the DB server-side for follow-ups.
+- **Admin dashboard** (first registered account is admin): stats, user
+  list with storage/file counts, disable/enable accounts, delete users,
+  and admin password reset (`POST /api/admin/users/{username}/reset-password`).
+  Login throttling: 5 failures / 10 min per username → HTTP 429.
+- **Digital signing:** `POST /api/sign-cert` cryptographically signs with
+  a PKCS#12 certificate via pyHanko (cert bytes are never stored).
+  Verified signatures validate as intact/trusted with the signer cert.
+- **CI:** `.github/workflows/ci.yml` runs the smoke suite (with
+  LibreOffice+Tesseract installed, so the DOCX test runs there) and a
+  Docker build check on every push/PR.
+
+## Configuration (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PDFM_MAX_CONCURRENT_OPS` | `0` (unlimited) | Max simultaneous heavy PDF operations (per worker). Set `>0` to bound parallelism/RAM; excess waits, then HTTP 429. |
+| `PDFM_OP_WAIT_SECONDS` | `120` | How long excess operations wait before HTTP 429 (only when concurrency limit enabled). |
+| `PDFM_MAX_STORAGE_PER_USER_MB` | `0` (unlimited) | Per-user stored-output quota; FIFO eviction only when `>0`. |
+| `PDFM_MAX_FILES_PER_USER` | `0` (unlimited) | Max stored outputs per user; FIFO eviction only when `>0`. |
+| `PDFM_MAX_THUMBS` | `200` | Preview thumbnails per PDF (`0` = all pages). |
+| `PDFM_SESSION_TTL_DAYS` | `30` | Login session lifetime (`0` = never expires). |
+| `PDFM_EXTRA_ORIGINS` | — | Extra CORS origins, comma-separated (e.g. tunnel hostname). |
+| `PDFM_DB_PATH` | `<project>\pdfmanip.db` | SQLite database location. |
+| `PDFM_STORAGE_ROOT` | `<project>\storage` | Per-user file storage root. |
+| `TESSDATA_PREFIX` | — | Tesseract data dir (see OCR above). |
+| `GEMINI_API_KEY` | — | Enables Gemini answers for Chat-with-PDF (else local/offline). |
+| `PDFM_GEMINI_MODEL` | `gemini-2.0-flash` | Gemini model name. |
+| `PDFM_LLM_BASE_URL` | — | Local OpenAI-compatible LLM base URL, e.g. `http://localhost:11434/v1` (Ollama). Takes priority over Gemini. |
+| `PDFM_LLM_MODEL` | `qwen3:4b` | Local LLM model name. |
+| `PDFM_LLM_TIMEOUT` | `120` | LLM/embeddings request timeout (seconds). |
+| `PDFM_EMBED_BASE_URL` | — | Embeddings endpoint base (falls back to `PDFM_LLM_BASE_URL`). |
+| `PDFM_EMBED_MODEL` | `nomic-embed-text` | Embedding model (Ollama: `ollama pull nomic-embed-text`). |
+| `PDFM_EMBED_MAX_CHUNKS` | `1000` | Skip semantic embeddings above this many chunks (TF-IDF only). |
+| `PDFM_CHAT_CACHE_DOCS` | `10` | In-memory LRU size for chat indexes (0 = disk only). |
+
+Invisible input-copy orphans (not user outputs) are still purged beyond
+1000 files in `app/storage.py` to avoid pointless disk duplication.
+
+## Memory notes (unlimited file sizes)
+
+Most tools process in memory (bytes-based engine). Measured peak RAM
+for an 86 MB PDF: compress ≈ +225 MB, merge (172 MB in) ≈ +667 MB,
+PDF→images ≈ +645 MB — budget roughly **2.5–4× input size per concurrent
+operation** there (set `PDFM_MAX_CONCURRENT_OPS` to bound parallelism).
+**Merge, Compress, PDF→Images and Chat now spool uploads to disk and
+stream outputs from disk** (path-based engine + `FileResponse`), so
+their RAM stays bounded even for multi-GB files; the remaining tools
+still use the bytes engine.
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m unittest discover -s tests -v
+```
+
+Starts a throwaway server with isolated temp DB/storage and exercises
+auth, merge, text extraction, Bengali doc-to-pdf, EXIF image import,
+file list/download/delete, and (if tesseract is present) OCR.
+
+## Layout
+
+- `app/main.py` — FastAPI endpoints, auth guard, optional concurrency limiter, CORS (localhost/LAN http+https)
+- `app/pdf_engine.py` — all PDF operations (PyMuPDF/pypdf/pdfplumber/reportlab)
+- `app/auth.py` — password hashing (PBKDF2), DB-backed sessions (30-day default expiry, token hashed at rest)
+- `app/database.py` — sqlite3 (WAL), schema for users/jobs/sessions
+- `app/storage.py` — per-user storage, unique stored names, FIFO cleanup
+- `static/index.html` — UI (login/register, tools, My Files)

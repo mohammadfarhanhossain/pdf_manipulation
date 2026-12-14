@@ -340,6 +340,10 @@
       <span>PDF <span class="heart">Manipulator</span></span>
     </div>
     <div style="display:flex; align-items:center; gap:10px;">
+      <span id="authUser" style="font-size:0.85rem; font-weight:600;"></span>
+      <button id="authBtn" style="padding:6px 14px; font-size:0.85rem; border:1px solid var(--border); border-radius:999px; background:#fff; cursor:pointer; font-weight:600;">Login</button>
+      <button id="filesBtn" style="padding:6px 14px; font-size:0.85rem; border:1px solid var(--border); border-radius:999px; background:#fff; cursor:pointer; font-weight:600;">🗂️ My Files</button>
+      <button id="adminBtn" style="display:none; padding:6px 14px; font-size:0.85rem; border:1px solid var(--border); border-radius:999px; background:#fff; cursor:pointer; font-weight:600;">👑 Admin</button>
       <button class="tab-btn" id="manualBtn" style="padding:6px 14px; font-size:0.85rem;">📖 User Manual</button>
       <button class="tab-btn" id="themeBtn" style="padding:6px 12px; font-size:1rem;" title="Toggle Dark/Bright Mode">☀️</button>
     </div>
@@ -356,6 +360,7 @@
     <button class="tab-btn" data-cat="optimize">Optimize</button>
     <button class="tab-btn" data-cat="convert">Convert</button>
     <button class="tab-btn" data-cat="security">Edit & Security</button>
+    <button class="tab-btn" data-cat="ai">✨ AI Tools</button>
   </div>
 
   <main class="grid" id="toolGrid"></main>
@@ -396,6 +401,29 @@
           <img id="signPageImage" style="display:block;width:100%;height:auto;" alt="Selected PDF page" />
           <img id="signOverlay" style="position:absolute;left:75%;top:85%;width:22%;transform:translate(-50%,-50%);cursor:move;touch-action:none;user-select:none;" alt="Signature placement" />
         </div>
+      </div>
+      <div id="chatWrap" style="display:none; margin-bottom:14px;">
+        <div style="font-size:0.85rem; font-weight:700; margin-bottom:6px;">💬 Chat with this PDF:</div>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <select id="chatSessionSelect" style="flex:1; padding:8px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text);">
+            <option value="">New conversation</option>
+          </select>
+          <button type="button" id="chatNewBtn" class="tab-btn" style="padding:6px 12px;">+ New</button>
+        </div>
+        <div id="chatMessages" style="max-height:300px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:10px; display:flex; flex-direction:column; gap:10px;"></div>
+        <div style="display:flex; gap:8px;">
+          <input id="chatQuestion" type="text" placeholder="Ask about this PDF…" style="flex:1; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text);" />
+          <button type="button" id="chatSendBtn" class="btn-primary" style="padding:10px 18px;">Ask</button>
+        </div>
+        <div id="chatMode" style="font-size:0.78rem; color:var(--muted); margin-top:6px;"></div>
+      </div>
+      <div id="certWrap" style="display:none; margin-bottom:14px;">
+        <div style="font-size:0.85rem; font-weight:700; margin-bottom:6px;">🔏 Digital Certificate (.p12/.pfx):</div>
+        <input type="file" id="certInput" accept=".p12,.pfx" style="display:block; margin-bottom:8px;" />
+        <input id="certPassword" type="password" placeholder="Certificate password" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); margin-bottom:8px;" />
+        <input id="certReason" type="text" placeholder="Reason (optional)" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); margin-bottom:8px;" />
+        <input id="certLocation" type="text" placeholder="Location (optional)" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); margin-bottom:8px;" />
+        <button type="button" id="certSignBtn" class="btn-primary" style="width:100%; padding:12px;">🔏 Sign PDF Digitally</button>
       </div>
       <div class="options" id="optionsContainer"></div>
       <button class="btn-primary" id="runBtn">Process</button>
@@ -442,6 +470,64 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="filesBackdrop">
+    <div class="modal" style="max-width:640px;">
+      <div class="modal-header">
+        <h2>🗂️ My Files</h2>
+        <button class="close-btn" id="closeFiles">&times;</button>
+      </div>
+      <input id="filesSearch" type="text" placeholder="Search files…" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); margin-bottom:10px;" />
+      <div id="filesList"></div>
+      <div class="status" id="filesMsg"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="adminBackdrop">
+    <div class="modal" style="max-width:760px;">
+      <div class="modal-header">
+        <h2>👑 Admin Dashboard</h2>
+        <button class="close-btn" id="closeAdmin">&times;</button>
+      </div>
+      <div id="adminStats" style="margin-bottom:12px; font-size:0.9rem;"></div>
+      <div id="adminUsers"></div>
+      <div class="status" id="adminMsg"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="authBackdrop">
+    <div class="modal" style="max-width:420px;">
+      <div class="modal-header">
+        <h2>Login / Register</h2>
+        <button class="close-btn" id="closeAuth">&times;</button>
+      </div>
+      <div class="field">
+        <label for="authUsername">Username</label>
+        <input id="authUsername" type="text" autocomplete="username" placeholder="3-64 chars: letters, digits, . _ -" />
+      </div>
+      <div class="field">
+        <label for="authPassword">Password</label>
+        <input id="authPassword" type="password" autocomplete="current-password" placeholder="Password" />
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
+        <button class="btn-primary" id="loginBtn" style="flex:1;">Login</button>
+        <button id="registerBtn" style="flex:1; padding:12px; border:1px solid var(--border); border-radius:10px; background:#fff; cursor:pointer; font-weight:700;">Register</button>
+        <button id="logoutBtn" style="flex:1; padding:12px; border:1px solid var(--border); border-radius:10px; background:#fff; cursor:pointer; font-weight:700; display:none;">Logout</button>
+      </div>
+      <div id="changePwWrap" style="display:none; margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
+        <div class="field">
+          <label for="cpCurrent">Current Password</label>
+          <input id="cpCurrent" type="password" autocomplete="current-password" />
+        </div>
+        <div class="field">
+          <label for="cpNew">New Password (min. 6 chars)</label>
+          <input id="cpNew" type="password" autocomplete="new-password" />
+        </div>
+        <button id="cpBtn" style="width:100%; padding:12px; border:1px solid var(--border); border-radius:10px; background:#fff; cursor:pointer; font-weight:700;">Change Password</button>
+      </div>
+      <div class="status" id="authMsg"></div>
+    </div>
+  </div>
+
   <script>
     const TOOLS = [
       { id: "merge", cat: "organize", icon: "📑", title: "Merge PDF", desc: "Combine multiple PDFs in the order you want.", endpoint: "/api/merge", multi: true, accept: ".pdf", fields: [] },
@@ -461,10 +547,21 @@
         { name: "fmt", label: "Image Format", type: "select", options: [["jpg","JPG"],["png","PNG"]] },
         { name: "dpi", label: "DPI Quality", type: "number", value: 150 }
       ]},
-      { id: "jpg-to-pdf", cat: "convert", icon: "📷", title: "JPG / Images to PDF", desc: "Convert JPG, PNG, or WebP images to PDF.", endpoint: "/api/images-to-pdf", multi: true, accept: "image/*", fields: [
+      { id: "jpg-to-pdf", cat: "convert", icon: "📷", title: "JPG / Images to PDF", desc: "Convert JPG, PNG, WebP or HEIC images to PDF.", endpoint: "/api/images-to-pdf", multi: true, accept: "image/*,.heic,.heif,.avif", fields: [
         { name: "page_size", label: "Page Size", type: "select", options: [["fit","Fit to image"],["A4","A4"],["Letter","Letter"]] },
         { name: "orientation", label: "Orientation", type: "select", options: [["portrait","Portrait"],["landscape","Landscape"]] }
       ]},
+      { id: "image-resize", cat: "convert", icon: "🖼️", title: "Resize / Convert Image", desc: "Resize images by width/height and convert JPG/PNG/WebP.", endpoint: "/api/image-resize", multi: false, accept: "image/*,.heic,.heif,.avif", fields: [
+        { name: "width", label: "Width px (0 = auto)", type: "number", value: 800 },
+        { name: "height", label: "Height px (0 = auto)", type: "number", value: 0 },
+        { name: "fmt", label: "Output Format", type: "select", options: [["jpg","JPG"],["png","PNG"],["webp","WebP"]] },
+        { name: "quality", label: "Quality (JPG/WebP)", type: "number", value: 85 }
+      ]},
+      { id: "passport-photo", cat: "convert", icon: "🪪", title: "Passport Photo", desc: "35×45mm passport photo with face-aware crop; 4×6 print sheet.", endpoint: "/api/passport-photo", multi: false, accept: "image/*,.heic,.heif", fields: [
+        { name: "copies", label: "Copies on sheet", type: "number", value: 8 },
+        { name: "out_type", label: "Output", type: "select", options: [["sheet-pdf","Print sheet PDF (4×6 inch)"],["single-jpg","Single JPG"]] }
+      ]},
+      { id: "office-to-pdf", cat: "convert", icon: "📽️", title: "PowerPoint / Office to PDF", desc: "Convert PPTX, DOCX (incl. legacy .doc) or XLSX files to PDF.", endpoint: "/api/office-to-pdf", multi: false, accept: ".pptx,.xlsx,.docx,.doc,.odp,.ods,.odt", fields: [] },
       { id: "pdf-to-word", cat: "convert", icon: "📝", title: "PDF to Word", desc: "Convert your PDF to editable DOCX documents.", endpoint: "/api/pdf-to-word", multi: false, accept: ".pdf", fields: [] },
       { id: "pdf-to-excel", cat: "convert", icon: "📊", title: "PDF to Excel", desc: "Pull tables and data straight from PDFs into XLSX.", endpoint: "/api/pdf-to-excel", multi: false, accept: ".pdf", fields: [] },
       { id: "pdf-to-text", cat: "convert", icon: "📄", title: "PDF to Text / HTML", desc: "Extract plain text or HTML from any PDF.", endpoint: "/api/pdf-to-text", multi: false, accept: ".pdf", fields: [
@@ -481,6 +578,16 @@
         { name: "opacity", label: "Opacity (0.05 - 1.0)", type: "number", value: 0.25, step: "0.05" },
         { name: "font_size", label: "Font Size", type: "number", value: 48 },
         { name: "angle", label: "Angle (0, 90, 180, 270)", type: "select", options: [["0","0°"],["90","90°"],["180","180°"],["270","270°"]] }
+      ]},
+      { id: "add-text", cat: "security", icon: "🔤", title: "Add Text Overlay", desc: "Stamp text at a chosen position on pages.", endpoint: "/api/add-text", multi: false, accept: ".pdf", fields: [
+        { name: "text", label: "Text", type: "text", value: "OVERLAY" },
+        { name: "x", label: "X Position (pt from left)", type: "number", value: 100 },
+        { name: "y", label: "Y Position (pt from top)", type: "number", value: 100 },
+        { name: "font_size", label: "Font Size", type: "number", value: 12 },
+        { name: "pages", label: "Pages (blank = all, or e.g. 1-3, 5)", type: "text", placeholder: "All pages" }
+      ]},
+      { id: "fill-form", cat: "security", icon: "📋", title: "Fill PDF Form", desc: "Fill AcroForm fields from JSON values.", endpoint: "/api/fill-form", multi: false, accept: ".pdf", fields: [
+        { name: "values", label: "Field values (JSON)", type: "text", value: "{\"name\": \"Your Name\"}", placeholder: "{\"field_name\": \"value\"}" }
       ]},
       { id: "page-numbers", cat: "security", icon: "🔢", title: "Page Numbers", desc: "Add page numbers into PDFs with ease.", endpoint: "/api/page-numbers", multi: false, accept: ".pdf", fields: [
         { name: "position", label: "Position", type: "select", options: [["bottom-center","Bottom Center"],["bottom-right","Bottom Right"],["bottom-left","Bottom Left"],["top-center","Top Center"],["top-right","Top Right"],["top-left","Top Left"]] },
@@ -502,12 +609,16 @@
       { id: "ocr", cat: "convert", icon: "🔍", title: "OCR PDF", desc: "Extract text from scanned PDFs (English / Bengali).", endpoint: "/api/ocr", multi: false, accept: ".pdf", fields: [
         { name: "lang", label: "Language", type: "select", options: [["eng","English"],["ben","Bengali"],["eng+ben","English + Bengali"]] }
       ]},
+      { id: "ocr-pdf", cat: "convert", icon: "🗎", title: "OCR → Searchable PDF", desc: "Add a searchable text layer to scanned PDFs (same look, selectable text).", endpoint: "/api/ocr-pdf", multi: false, accept: ".pdf", fields: [
+        { name: "lang", label: "Language", type: "select", options: [["eng","English"],["ben","Bengali"],["eng+ben","English + Bengali"]] }
+      ]},
       { id: "sign", cat: "security", icon: "✍️", title: "Sign PDF", desc: "Draw your signature and stamp it onto any PDF page.", endpoint: "/api/sign", multi: false, accept: ".pdf", hasSigCanvas: true, fields: [
         { name: "page_num", label: "Page Number", type: "number", value: 1 },
         { name: "pages", label: "Page Range (optional, e.g. 1-3, 5)", type: "text", placeholder: "Leave blank for Page Number" },
         { name: "pos_preset", label: "Initial Position", type: "select", options: [["75,85","Bottom Right"],["25,85","Bottom Left"],["50,85","Bottom Center"],["50,50","Center"],["75,15","Top Right"]] },
         { name: "width_pct", label: "Signature Size (%)", type: "range", value: 22, min: 5, max: 100, step: 1 }
       ]},
+      { id: "sign-cert", cat: "security", icon: "🔏", title: "Digital Sign (Certificate)", desc: "Cryptographically sign with a .p12/.pfx certificate. Cert is never stored.", endpoint: "/api/sign-cert", hasCert: true, multi: false, accept: ".pdf", fields: [] },
       { id: "compare", cat: "optimize", icon: "⚖️", title: "Compare PDF", desc: "Compare 2 PDFs side-by-side and highlight differences.", endpoint: "/api/compare", multi: true, accept: ".pdf", fields: [] },
       { id: "redact", cat: "security", icon: "⬛", title: "Redact PDF", desc: "Permanently black out sensitive text (phone, NID, email).", endpoint: "/api/redact", multi: false, accept: ".pdf", fields: [
         { name: "terms", label: "Text to Redact (comma-separated)", type: "text", placeholder: "e.g. 01700000000, secret@mail.com" }
@@ -515,7 +626,12 @@
       { id: "batch", cat: "optimize", icon: "📦", title: "Batch Process", desc: "Compress, watermark, protect, or repair many PDFs at once (ZIP).", endpoint: "/api/batch", multi: true, accept: ".pdf", fields: [
         { name: "action", label: "Batch Action", type: "select", options: [["compress","Compress All"],["watermark","Watermark All"],["protect","Protect All (Password)"],["repair","Repair All"]] },
         { name: "param", label: "Parameter (level / watermark text / password)", type: "text", placeholder: "medium / CONFIDENTIAL / password" }
-      ]}
+      ]},
+      { id: "summarize-pdf", cat: "ai", icon: "✨", title: "Summarize PDF (AI)", desc: "AI summary (LLM if configured, else offline): key points from any PDF, English or Bengali.", endpoint: "/api/summarize-pdf", multi: false, accept: ".pdf", fields: [
+        { name: "max_sentences", label: "Summary sentences", type: "number", value: 5 }
+      ]},
+      { id: "chat-pdf", cat: "ai", icon: "💬", title: "Chat with PDF (AI RAG)", desc: "Ask questions across one or more PDFs — offline retrieval, local LLM, or Gemini.", endpoint: "/api/chat-pdf", hasChat: true, multi: true, accept: ".pdf", fields: [] },
+      { id: "remove-bg", cat: "ai", icon: "✂️", title: "Remove Image Background", desc: "AI background removal (transparent PNG). First use downloads the model.", endpoint: "/api/remove-bg", multi: false, accept: "image/*,.heic,.heif", fields: [] }
     ];
 
     const grid = document.getElementById("toolGrid");
@@ -576,7 +692,7 @@
     sigCanvas.addEventListener("pointerdown", e => { if (sigMode.value === "type") return; drawing = true; const p = getSigPos(e); sigCtx.beginPath(); sigCtx.moveTo(p.x, p.y); });
     sigCanvas.addEventListener("pointermove", e => { if (!drawing || sigMode.value === "type") return; const p = getSigPos(e); sigCtx.lineTo(p.x, p.y); sigCtx.stroke(); signOverlay.src = sigCanvas.toDataURL("image/png"); });
     window.addEventListener("pointerup", () => { drawing = false; });
-    document.getElementById("clearSigBtn").onclick = () => { sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height); if (sigMode.value === "type") renderTypedSignature(); };
+    document.getElementById("clearSigBtn").onclick = () => { sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height); if (sigMode.value === "type") renderTypedSignature(); else signOverlay.src = sigCanvas.toDataURL("image/png"); };
     let draggingSignature = false;
     signOverlay.addEventListener("pointerdown", e => { if (activeTool?.id !== "sign") return; draggingSignature = true; signOverlay.setPointerCapture(e.pointerId); e.preventDefault(); });
     signOverlay.addEventListener("pointermove", e => {
@@ -611,15 +727,18 @@
       });
     }
 
-    document.querySelectorAll(".tab-btn").forEach(btn => {
+    // Category tabs only ([data-cat]): other .tab-btn-styled controls
+    // (Manual, Theme, Clear-signature, Download) must not be hijacked.
+    document.querySelectorAll(".tab-btn[data-cat]").forEach(btn => {
       btn.onclick = () => {
-        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-btn[data-cat]").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         renderGrid(btn.dataset.cat);
       };
     });
 
     function openTool(tool) {
+      if (!localStorage.getItem("pdfm_token")) { openAuth(); return; }
       activeTool = tool;
       selectedFiles = [];
       modalTitle.textContent = `${tool.icon} ${tool.title}`;
@@ -632,6 +751,11 @@
       workingPreviewWrap.style.display = "none";
       workingPreview.innerHTML = "";
       sigCanvasWrap.style.display = tool.hasSigCanvas ? "block" : "none";
+      chatWrap.style.display = tool.hasChat ? "block" : "none";
+      certWrap.style.display = tool.hasCert ? "block" : "none";
+      if (tool.hasCert) document.getElementById("certPassword").value = "";
+      runBtn.style.display = (tool.hasChat || tool.hasCert) ? "none" : "";
+      if (tool.hasChat) { chatHistory = []; chatDocIds = []; chatSessionId = null; chatMessages.innerHTML = ""; chatMode.textContent = ""; chatSessionSelect.value = ""; loadChatSessions(); }
       signPlacementWrap.style.display = tool.hasSigCanvas ? "block" : "none";
       signPageImage.removeAttribute("src");
       signOverlay.removeAttribute("src");
@@ -704,6 +828,238 @@
       applyTheme(next);
     };
 
+    // --- Auth (multi-user): token sent as Bearer on every /api/* call ---
+    const authBackdrop = document.getElementById("authBackdrop");
+    const authBtn = document.getElementById("authBtn");
+    const authUser = document.getElementById("authUser");
+    const authMsg = document.getElementById("authMsg");
+    const authUsername = document.getElementById("authUsername");
+    const authPassword = document.getElementById("authPassword");
+    function authHeaders() {
+      const t = localStorage.getItem("pdfm_token");
+      return t ? { Authorization: `Bearer ${t}` } : {};
+    }
+    function updateAuthUI() {
+      const u = localStorage.getItem("pdfm_user");
+      authUser.textContent = u ? `Signed in as ${u}` : "";
+      authBtn.textContent = u ? "Logout" : "Login";
+      document.getElementById("logoutBtn").style.display = u ? "" : "none";
+      document.getElementById("changePwWrap").style.display = u ? "" : "none";
+      document.getElementById("adminBtn").style.display = localStorage.getItem("pdfm_admin") === "1" ? "" : "none";
+    }
+    function openAuth() {
+      authMsg.textContent = "";
+      authMsg.className = "status";
+      authBackdrop.classList.add("open");
+    }
+    function closeAuth() { authBackdrop.classList.remove("open"); }
+    function clearAuth() {
+      localStorage.removeItem("pdfm_token");
+      localStorage.removeItem("pdfm_user");
+      localStorage.removeItem("pdfm_admin");
+      updateAuthUI();
+    }
+    authBtn.onclick = async () => {
+      if (localStorage.getItem("pdfm_token")) {
+        await fetch("/api/logout", { method: "POST", headers: authHeaders() }).catch(() => {});
+        clearAuth();
+        closeAuth();
+      } else {
+        openAuth();
+      }
+    };
+    document.getElementById("closeAuth").onclick = closeAuth;
+    document.getElementById("logoutBtn").onclick = () => authBtn.onclick();
+    authBackdrop.onclick = e => { if (e.target === authBackdrop) closeAuth(); };
+    async function authSubmit(path, isRegister) {
+      authMsg.textContent = "Please wait...";
+      authMsg.className = "status";
+      const fd = new FormData();
+      fd.append("username", authUsername.value.trim());
+      fd.append("password", authPassword.value);
+      try {
+        const res = await fetch(path, { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Request failed");
+        if (isRegister) return authSubmit("/api/login", false);
+        localStorage.setItem("pdfm_token", data.token);
+        localStorage.setItem("pdfm_user", data.username);
+        localStorage.setItem("pdfm_admin", data.is_admin ? "1" : "0");
+        updateAuthUI();
+        closeAuth();
+      } catch (err) {
+        authMsg.textContent = err.message;
+        authMsg.className = "status error";
+      }
+    }
+    document.getElementById("loginBtn").onclick = () => authSubmit("/api/login", false);
+    document.getElementById("registerBtn").onclick = () => authSubmit("/api/register", true);
+    document.getElementById("cpBtn").onclick = async () => {
+      const cur = document.getElementById("cpCurrent").value;
+      const nw = document.getElementById("cpNew").value;
+      authMsg.textContent = "Please wait...";
+      authMsg.className = "status";
+      const fd = new FormData();
+      fd.append("current_password", cur);
+      fd.append("new_password", nw);
+      try {
+        const res = await fetch("/api/change-password", { method: "POST", body: fd, headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Change failed");
+        localStorage.setItem("pdfm_token", data.token);
+        document.getElementById("cpCurrent").value = "";
+        document.getElementById("cpNew").value = "";
+        authMsg.textContent = "Password changed. You are still signed in.";
+        authMsg.className = "status";
+      } catch (err) {
+        authMsg.textContent = err.message;
+        authMsg.className = "status error";
+      }
+    };
+    updateAuthUI();
+
+    // --- My Files: list / download / delete stored outputs ---
+    const filesBackdrop = document.getElementById("filesBackdrop");
+    const filesList = document.getElementById("filesList");
+    const filesMsg = document.getElementById("filesMsg");
+    function closeFiles() { filesBackdrop.classList.remove("open"); }
+    document.getElementById("closeFiles").onclick = closeFiles;
+    filesBackdrop.onclick = e => { if (e.target === filesBackdrop) closeFiles(); };
+    async function loadFiles() {
+      filesMsg.textContent = "Loading...";
+      filesMsg.className = "status";
+      filesList.innerHTML = "";
+      try {
+        const res = await fetch("/api/files", { headers: authHeaders() });
+        if (res.status === 401) { clearAuth(); openAuth(); throw new Error("Session expired — please login again."); }
+        if (!res.ok) throw new Error("Failed to load files");
+        const data = await res.json();
+        filesMsg.textContent = "";
+        if (!data.files.length) {
+          filesList.textContent = "No files yet. Process a document and it will appear here.";
+          return;
+        }
+        data.files.forEach(f => {
+          const row = document.createElement("div");
+          row.className = "file-item";
+          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);";
+          const label = document.createElement("span");
+          const kb = f.size_bytes == null ? "—" : `${(f.size_bytes / 1024).toFixed(1)} KB`;
+          label.textContent = `${f.original_name} (${f.action}) · ${f.created_at} · ${kb}`;
+          const wrap = document.createElement("div");
+          wrap.style.cssText = "display:flex;gap:8px;flex-shrink:0;";
+          const dl = document.createElement("button");
+          dl.textContent = "⬇️ Download";
+          dl.className = "tab-btn";
+          dl.style.padding = "6px 12px";
+          dl.onclick = async () => {
+            const r = await fetch(`/api/download/${encodeURIComponent(f.stored_name)}`, { headers: authHeaders() });
+            if (!r.ok) { filesMsg.textContent = "Download failed"; filesMsg.className = "status error"; return; }
+            const blob = await r.blob();
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = f.original_name;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          };
+          const del = document.createElement("button");
+          del.textContent = "🗑️ Delete";
+          del.className = "tab-btn";
+          del.style.padding = "6px 12px";
+          del.onclick = async () => {
+            const r = await fetch(`/api/files/${encodeURIComponent(f.stored_name)}`, { method: "DELETE", headers: authHeaders() });
+            if (!r.ok) { filesMsg.textContent = "Delete failed"; filesMsg.className = "status error"; return; }
+            loadFiles();
+          };
+          wrap.append(dl, del);
+          row.append(label, wrap);
+          filesList.appendChild(row);
+        });
+      } catch (err) {
+        filesMsg.textContent = err.message;
+        filesMsg.className = "status error";
+      }
+    }
+    document.getElementById("filesBtn").onclick = () => {
+      if (!localStorage.getItem("pdfm_token")) { openAuth(); return; }
+      filesBackdrop.classList.add("open");
+      loadFiles();
+    };
+    document.getElementById("filesSearch").addEventListener("input", e => {
+      const q = e.target.value.toLowerCase();
+      filesList.querySelectorAll(".file-item").forEach(row => {
+        row.style.display = row.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+
+    // --- Admin dashboard (visible only to admins) ---
+    const adminBackdrop = document.getElementById("adminBackdrop");
+    const adminStats = document.getElementById("adminStats");
+    const adminUsers = document.getElementById("adminUsers");
+    const adminMsg = document.getElementById("adminMsg");
+    function closeAdmin() { adminBackdrop.classList.remove("open"); }
+    document.getElementById("closeAdmin").onclick = closeAdmin;
+    adminBackdrop.onclick = e => { if (e.target === adminBackdrop) closeAdmin(); };
+    async function adminCall(path, method, fields) {
+      let body = null;
+      if (fields) { body = new FormData(); Object.entries(fields).forEach(([k, v]) => body.append(k, v)); }
+      const res = await fetch(path, { method, body, headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
+      return data;
+    }
+    async function loadAdmin() {
+      adminMsg.textContent = "Loading…";
+      adminMsg.className = "status";
+      adminUsers.innerHTML = "";
+      try {
+        const stats = await adminCall("/api/admin/stats", "GET");
+        const data = await adminCall("/api/admin/users", "GET");
+        adminStats.textContent = `Users: ${stats.total_users} · Files: ${stats.total_files} · Storage: ${stats.total_storage_mb} MB`
+          + (stats.jobs_by_action && stats.jobs_by_action.length
+            ? "\nJobs: " + stats.jobs_by_action.map(j => `${j.action} ×${j.count}`).join(", ")
+            : "");
+        (data.users || []).forEach(u => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;";
+          const label = document.createElement("span");
+          label.textContent = `${u.username}${u.is_admin ? " 👑" : ""}${u.disabled ? " (disabled)" : ""} · ${u.file_count} files · ${u.storage_used_mb} MB · joined ${u.created_at}`;
+          const wrap = document.createElement("div");
+          wrap.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+          const mkBtn = (text, fn) => {
+            const b = document.createElement("button");
+            b.textContent = text; b.className = "tab-btn"; b.style.padding = "6px 12px";
+            b.onclick = fn; wrap.appendChild(b); return b;
+          };
+          mkBtn(u.disabled ? "Enable" : "Disable", async () => {
+            try { await adminCall(`/api/admin/users/${encodeURIComponent(u.username)}/${u.disabled ? "enable" : "disable"}`, "POST"); loadAdmin(); }
+            catch (err) { adminMsg.textContent = err.message; adminMsg.className = "status error"; }
+          });
+          mkBtn("Reset PW", async () => {
+            const np = window.prompt(`New password for ${u.username} (min 6 chars):`);
+            if (!np) return;
+            try { await adminCall(`/api/admin/users/${encodeURIComponent(u.username)}/reset-password`, "POST", { new_password: np }); adminMsg.textContent = "Password reset for " + u.username; }
+            catch (err) { adminMsg.textContent = err.message; adminMsg.className = "status error"; }
+          });
+          mkBtn("Delete", async () => {
+            if (!window.confirm(`Delete user ${u.username} and ALL their files? This cannot be undone.`)) return;
+            try { await adminCall(`/api/admin/users/${encodeURIComponent(u.username)}`, "DELETE"); loadAdmin(); }
+            catch (err) { adminMsg.textContent = err.message; adminMsg.className = "status error"; }
+          });
+          row.append(label, wrap);
+          adminUsers.appendChild(row);
+        });
+        adminMsg.textContent = "";
+      } catch (err) {
+        adminMsg.textContent = err.message;
+        adminMsg.className = "status error";
+      }
+    }
+    document.getElementById("adminBtn").onclick = () => {
+      adminBackdrop.classList.add("open");
+      loadAdmin();
+    };
+
     dropzone.onclick = () => fileInput.click();
     dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add("dragover"); };
     dropzone.ondragleave = () => dropzone.classList.remove("dragover");
@@ -719,13 +1075,29 @@
       if (!arr.length) return;
       selectedFiles = activeTool.multi ? [...selectedFiles, ...arr] : [arr[0]];
       renderFileList();
+      if (activeTool?.id === "chat-pdf") { chatDocIds = []; chatHistory = []; chatMessages.innerHTML = ""; chatMode.textContent = ""; }
 
       if (!activeTool.multi && activeTool.accept === ".pdf" && selectedFiles[0]) {
         const fd = new FormData();
         fd.append("file", selectedFiles[0]);
+        statusMsg.textContent = "Generating preview…";
+        statusMsg.className = "status";
+        thumbPreview.innerHTML = "<div>Generating preview…</div>";
+        thumbPreview.style.display = "block";
         try {
-          const res = await fetch("/api/pdf-info", { method: "POST", body: fd });
+          const res = await fetch("/api/pdf-info", { method: "POST", body: fd, headers: authHeaders() });
+          if (!res.ok) {
+            if (res.status === 401) { clearAuth(); openAuth(); }
+            statusMsg.textContent = res.status === 401
+              ? "Session expired — please login again."
+              : `Preview unavailable (server returned ${res.status}). You can still process the file.`;
+            statusMsg.className = "status error";
+            thumbPreview.innerHTML = "";
+            thumbPreview.style.display = "none";
+          }
           if (res.ok) {
+            statusMsg.textContent = "";
+            statusMsg.className = "status";
             const info = await res.json();
             thumbPreview.innerHTML = "";
             const selectedPages = new Set();
@@ -882,7 +1254,12 @@
             if (pageInput && activeTool.id === "sign") pageInput.addEventListener("input", () => { signPageImage.src = thumbMap.get(Number(pageInput.value)) || signPageImage.src; });
             updateWorkingPreview();
           }
-        } catch (_) {}
+        } catch (_) {
+          statusMsg.textContent = "Preview failed to load. You can still process the file.";
+          statusMsg.className = "status error";
+          thumbPreview.innerHTML = "";
+          thumbPreview.style.display = "none";
+        }
       }
     }
 
@@ -891,13 +1268,241 @@
       selectedFiles.forEach((f, idx) => {
         const item = document.createElement("div");
         item.className = "file-item";
-        item.innerHTML = `<span>${f.name} (${(f.size / 1024).toFixed(1)} KB)</span><button style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:700;" onclick="removeFile(${idx})">✕</button>`;
+        const label = document.createElement("span");
+        label.textContent = `${f.name} (${(f.size / 1024).toFixed(1)} KB)`;
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "✕";
+        delBtn.style.cssText = "border:none;background:none;color:#dc2626;cursor:pointer;font-weight:700;";
+        delBtn.onclick = () => removeFile(idx);
+        item.append(label, delBtn);
         fileList.appendChild(item);
       });
     }
     window.removeFile = idx => {
       selectedFiles.splice(idx, 1);
       renderFileList();
+    };
+
+    // --- Chat-with-PDF (RAG): custom flow, bypasses generic blob runner ---
+    const chatWrap = document.getElementById("chatWrap");
+    const chatMessages = document.getElementById("chatMessages");
+    const chatQuestion = document.getElementById("chatQuestion");
+    const chatSendBtn = document.getElementById("chatSendBtn");
+    const chatMode = document.getElementById("chatMode");
+    let chatHistory = [];
+    let chatDocIds = [];
+    function appendChat(role, text, sources) {
+      const bubble = document.createElement("div");
+      bubble.style.cssText = "max-width:88%; padding:10px 12px; border-radius:12px; white-space:pre-wrap; font-size:0.9rem;"
+        + (role === "user"
+          ? "align-self:flex-end; background:var(--primary); color:#fff;"
+          : "align-self:flex-start; background:var(--bg); border:1px solid var(--border);");
+      bubble.textContent = text;
+      chatMessages.appendChild(bubble);
+      if (sources && sources.length) {
+        const src = document.createElement("div");
+        src.style.cssText = "font-size:0.75rem; color:var(--muted);";
+        src.textContent = "Sources: " + sources.map(s => s.doc ? `${s.doc} p.${s.page}` : `p.${s.page}`).join(", ");
+        chatMessages.appendChild(src);
+      }
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+      return bubble;
+    }
+    let chatSessionId = null;
+    const chatSessionSelect = document.getElementById("chatSessionSelect");
+    async function loadChatSessions() {
+      try {
+        const res = await fetch("/api/chat/sessions", { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        chatSessionSelect.innerHTML = "";
+        const fresh = document.createElement("option");
+        fresh.value = "";
+        fresh.textContent = "New conversation";
+        chatSessionSelect.appendChild(fresh);
+        (data.sessions || []).forEach(s => {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = `${s.title || ("Chat " + s.id)} (${s.message_count} msgs)`;
+          chatSessionSelect.appendChild(opt);
+        });
+        chatSessionSelect.value = chatSessionId ? String(chatSessionId) : "";
+      } catch (_) {}
+    }
+    async function openChatSession(id) {
+      chatSessionId = id ? Number(id) : null;
+      chatHistory = [];
+      chatMessages.innerHTML = "";
+      chatMode.textContent = "";
+      if (!chatSessionId) { chatDocIds = []; return; }
+      try {
+        const res = await fetch(`/api/chat/sessions/${chatSessionId}`, { headers: authHeaders() });
+        if (!res.ok) throw new Error("Failed to load session");
+        const data = await res.json();
+        chatDocIds = data.doc_ids || [];
+        let pendingQ = null;
+        (data.messages || []).forEach(m => {
+          if (m.role === "user") { appendChat("user", m.content); pendingQ = m.content; }
+          else {
+            appendChat("assistant", m.content, m.sources);
+            if (pendingQ !== null) { chatHistory.push({ question: pendingQ, answer: m.content }); pendingQ = null; }
+            if (m.mode) chatMode.textContent = "Mode: " + m.mode;
+          }
+        });
+      } catch (err) {
+        statusMsg.textContent = err.message;
+        statusMsg.className = "status error";
+      }
+    }
+    chatSessionSelect.onchange = () => openChatSession(chatSessionSelect.value);
+    document.getElementById("chatNewBtn").onclick = () => {
+      chatSessionId = null; chatDocIds = []; chatHistory = [];
+      chatMessages.innerHTML = ""; chatMode.textContent = "";
+      chatSessionSelect.value = "";
+    };
+    async function sendChat() {
+      const q = chatQuestion.value.trim();
+      if (!q) return;
+      if (!selectedFiles.length && !chatSessionId) {
+        statusMsg.textContent = "Please select a PDF first.";
+        statusMsg.className = "status error";
+        return;
+      }
+      appendChat("user", q);
+      chatQuestion.value = "";
+      chatSendBtn.disabled = true;
+      statusMsg.textContent = "Thinking…";
+      statusMsg.className = "status";
+      try {
+        if (!chatDocIds.length) {
+          chatDocIds = [];
+          for (const [idx, f] of selectedFiles.entries()) {
+            statusMsg.textContent = `Uploading & indexing ${idx + 1}/${selectedFiles.length}: ${f.name}…`;
+            const upFd = new FormData();
+            upFd.append("file", f);
+            const upRes = await fetch("/api/chat-pdf/upload", { method: "POST", body: upFd, headers: authHeaders() });
+            const upData = await upRes.json().catch(() => ({}));
+            if (upRes.status === 401) { clearAuth(); openAuth(); throw new Error("Session expired — please login again."); }
+            if (!upRes.ok) throw new Error(upData.detail || `Indexing failed (${upRes.status})`);
+            chatDocIds.push(upData.doc_id);
+          }
+          chatMode.textContent = `Indexed ${chatDocIds.length} document(s)`;
+        }
+        if (!chatSessionId) {
+          const sFd = new FormData();
+          sFd.append("doc_ids", chatDocIds.join(","));
+          sFd.append("title", q.slice(0, 60));
+          const sRes = await fetch("/api/chat/sessions", { method: "POST", body: sFd, headers: authHeaders() });
+          const sData = await sRes.json().catch(() => ({}));
+          if (!sRes.ok) throw new Error(sData.detail || "Failed to create chat session");
+          chatSessionId = sData.session_id;
+          loadChatSessions();
+        }
+        statusMsg.textContent = "Thinking…";
+        const fd = new FormData();
+        fd.append("question", q);
+        fd.append("session_id", String(chatSessionId));
+        fd.append("history", JSON.stringify(chatHistory.slice(-6)));
+        const res = await fetch("/api/chat-pdf/stream", { method: "POST", body: fd, headers: authHeaders() });
+        if (res.status === 401) { clearAuth(); openAuth(); throw new Error("Session expired — please login again."); }
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          if (res.status === 404) { chatDocIds = []; chatSessionId = null; }
+          throw new Error(errData.detail || `Request failed (${res.status})`);
+        }
+        const bubble = appendChat("assistant", "");
+        let fullAnswer = "";
+        let buffer = "";
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split("\n\n");
+          buffer = events.pop();
+          for (const rawEvent of events) {
+            for (const line of rawEvent.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let ev;
+              try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
+              if (ev.type === "sources" && ev.sources && ev.sources.length) {
+                const src = document.createElement("div");
+                src.style.cssText = "font-size:0.75rem; color:var(--muted);";
+                src.textContent = "Sources: " + ev.sources.map(s => s.doc ? `${s.doc} p.${s.page}` : `p.${s.page}`).join(", ");
+                chatMessages.appendChild(src);
+              } else if (ev.type === "mode") {
+                chatMode.textContent = "Mode: " + ev.mode;
+              } else if (ev.type === "token") {
+                fullAnswer += ev.text;
+                bubble.textContent = fullAnswer;
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+              } else if (ev.type === "error") {
+                bubble.textContent += ev.text;
+                fullAnswer += ev.text;
+              }
+            }
+          }
+        }
+        chatHistory.push({ question: q, answer: fullAnswer });
+        loadChatSessions();
+        statusMsg.textContent = "";
+      } catch (err) {
+        appendChat("assistant", "Error: " + err.message);
+        statusMsg.textContent = "";
+      } finally {
+        chatSendBtn.disabled = false;
+        chatQuestion.focus();
+      }
+    }
+    chatSendBtn.onclick = sendChat;
+    chatQuestion.addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
+
+    // --- Digital signing (certificate upload, custom flow) ---
+    const certWrap = document.getElementById("certWrap");
+    document.getElementById("certSignBtn").onclick = async () => {
+      if (!selectedFiles.length) {
+        statusMsg.textContent = "Please select a PDF first.";
+        statusMsg.className = "status error";
+        return;
+      }
+      const certInput = document.getElementById("certInput");
+      if (!certInput.files.length) {
+        statusMsg.textContent = "Please choose a .p12/.pfx certificate file.";
+        statusMsg.className = "status error";
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", selectedFiles[0]);
+      fd.append("cert_file", certInput.files[0]);
+      fd.append("cert_password", document.getElementById("certPassword").value);
+      fd.append("reason", document.getElementById("certReason").value);
+      fd.append("location", document.getElementById("certLocation").value);
+      statusMsg.textContent = "Signing…";
+      statusMsg.className = "status";
+      try {
+        const res = await fetch("/api/sign-cert", { method: "POST", body: fd, headers: authHeaders() });
+        if (res.status === 401) { clearAuth(); openAuth(); throw new Error("Session expired — please login again."); }
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: "Signing failed" }));
+          throw new Error(typeof err.detail === "string" ? err.detail : "Signing failed");
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get("Content-Disposition") || "";
+        const match = disp.match(/filename="([^"]+)"/);
+        const filename = match ? match[1] : "signed.pdf";
+        if (lastResultUrl) URL.revokeObjectURL(lastResultUrl);
+        lastResultUrl = URL.createObjectURL(blob);
+        downloadResultBtn.href = lastResultUrl;
+        downloadResultBtn.download = filename;
+        resultPreviewBody.innerHTML = `<iframe src="${lastResultUrl}" style="width:100%; height:360px; border:none; border-radius:8px;"></iframe>`;
+        resultPreviewWrap.style.display = "block";
+        statusMsg.textContent = `Digitally signed! (${filename})`;
+        statusMsg.className = "status success";
+      } catch (err) {
+        statusMsg.textContent = err.message;
+        statusMsg.className = "status error";
+      }
     };
 
     runBtn.onclick = async () => {
@@ -926,10 +1531,11 @@
       }
 
       try {
-        const res = await fetch(activeTool.endpoint, { method: "POST", body: fd });
+        const res = await fetch(activeTool.endpoint, { method: "POST", body: fd, headers: authHeaders() });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: "Processing failed" }));
-          throw new Error(err.detail || "Processing failed");
+          if (res.status === 401) { clearAuth(); openAuth(); }
+          throw new Error(res.status === 401 ? "Session expired — please login again." : (err.detail || "Processing failed"));
         }
         const blob = await res.blob();
         const disp = res.headers.get("Content-Disposition") || "";

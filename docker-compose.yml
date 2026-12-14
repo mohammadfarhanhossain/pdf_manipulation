@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persistent data: SQLite DB + per-user stored files survive restarts.
+      - ./data:/data
+    environment:
+      PDFM_DB_PATH: /data/pdfmanip.db
+      PDFM_STORAGE_ROOT: /data/storage
+      # Optional overrides (unlimited by default), e.g.:
+      # PDFM_MAX_CONCURRENT_OPS: "4"
+      # PDFM_EXTRA_ORIGINS: "https://your-domain.example"
+    restart: unless-stopped
