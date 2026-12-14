@@ -6,16 +6,20 @@ ENV PYTHONUNBUFFERED=1 \
     PDFM_STORAGE_ROOT=/data/storage \
     HOME=/tmp
 
+ARG INSTALL_LIBREOFFICE=1
+
 # Tesseract OCR (eng+ben) and LibreOffice (Office→PDF) native deps.
+# Set INSTALL_LIBREOFFICE=0 for a slim image (PPTX fallback renderer only).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         tesseract-ocr \
         tesseract-ocr-ben \
-        libreoffice-writer \
-        libreoffice-impress \
-        libreoffice-calc \
         fonts-liberation \
         fonts-noto-core \
         curl \
+    && if [ "$INSTALL_LIBREOFFICE" = "1" ]; then \
+         apt-get install -y --no-install-recommends \
+           libreoffice-writer libreoffice-impress libreoffice-calc; \
+       fi \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -1,14 +1,18 @@
 # Render blueprint: https://render.com/docs/blueprint-spec
 # One-click: Render dashboard -> New -> Blueprint -> select this repo -> Apply.
-# Free plan notes:
-# - The free plan has an ephemeral filesystem and spins down when idle;
-#   the disk below needs a paid instance type for persistence across restarts.
-# - 512MB RAM (free) is tight for LibreOffice conversions; scale up if needed.
+# No credit card needed on the free plan. Free-plan caveats (demo-grade):
+# - Filesystem is ephemeral: SQLite DB + uploads reset on restart/redeploy
+#   (users must re-register; stored outputs are lost). Stateless tools
+#   (upload -> process -> download) keep working regardless.
+# - Service spins down when idle and wakes on the next request (~1 min).
+# - 512 MB RAM is tight for LibreOffice/rembg; heavy ops may fail or be slow.
+#   PPTX still works via the built-in fallback renderer.
+# For persistence, upgrade the plan/add the paid disk back (mountPath /data).
 services:
   - type: web
     name: pdf-manipulator
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
     envVars:
       - key: PDFM_DB_PATH
@@ -17,7 +21,5 @@ services:
         value: /data/storage
       - key: PYTHONUNBUFFERED
         value: "1"
-    disk:
-      name: pdfm-data
-      mountPath: /data
-      sizeGB: 5
+      - key: PDFM_MAX_CONCURRENT_OPS
+        value: "1"

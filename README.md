@@ -60,7 +60,21 @@ Deploy options from this repo:
    needs Docker + compose plugin; app serves on port 8000.
 3. **Any VPS manually:** `git clone` this repo, `docker compose up -d --build`.
 
+**No-card free options (5–10 users):**
+- **Hugging Face Spaces (recommended, genuinely free, no card):** create
+  an account, New Space → Docker SDK, then push this repo's files to the
+  Space repo (`git remote add hf https://huggingface.co/spaces/<you>/pdf-manipulator`,
+  `git push hf main`) with `HUGGINGFACE.md` copied in as the Space
+  `README.md` (it carries the required frontmatter). Free Spaces get
+  generous RAM, sleep after inactivity and wake on visit; storage is
+  ephemeral, so accounts/files reset on restart — fine for a demo/profile.
+- **Render free:** use `render.yaml` (now set to the free plan). No card
+  needed, but the filesystem is ephemeral (data resets on restart) and
+  512 MB RAM is tight for LibreOffice — demo-grade only.
+
 **Zero-budget option (5–10 users, always-on): Oracle Cloud Always Free VM.**
+(Note: Oracle requires card verification at signup even though the VM
+itself is free — skip this path if you can't/won't do that.)
 Create a free account (card required for verification, no charge for the
 Always Free shapes), launch an Ubuntu VM (ARM A1 or the AMD micro shape;
 free-tier specs/capacity vary by region), then on the VM:
