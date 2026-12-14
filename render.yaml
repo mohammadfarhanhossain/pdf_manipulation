@@ -1,0 +1,23 @@
+# Render blueprint: https://render.com/docs/blueprint-spec
+# One-click: Render dashboard -> New -> Blueprint -> select this repo -> Apply.
+# Free plan notes:
+# - The free plan has an ephemeral filesystem and spins down when idle;
+#   the disk below needs a paid instance type for persistence across restarts.
+# - 512MB RAM (free) is tight for LibreOffice conversions; scale up if needed.
+services:
+  - type: web
+    name: pdf-manipulator
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: PDFM_DB_PATH
+        value: /data/pdfmanip.db
+      - key: PDFM_STORAGE_ROOT
+        value: /data/storage
+      - key: PYTHONUNBUFFERED
+        value: "1"
+    disk:
+      name: pdfm-data
+      mountPath: /data
+      sizeGB: 5

@@ -46,6 +46,20 @@ The image includes Tesseract (eng+ben) and LibreOffice
 HTTPS (e.g. Caddy) in front and set `PDFM_EXTRA_ORIGINS` to your domain.
 Do not expose the raw app port beyond your own network/VPN without TLS.
 
+**No managed DB needed:** a single Docker container with a `/data`
+volume (SQLite + local files) is enough — Neon/Postgres only becomes
+necessary for multi-instance deployments.
+
+Deploy options from this repo:
+1. **Render (one-click):** render.com → New → Blueprint → select this
+   repo → Apply. Uses `render.yaml` (Docker + persistent `/data` disk).
+   Free plan RAM (512 MB) is tight for LibreOffice — scale up for real use.
+2. **VPS + GitHub Actions:** add repo secrets `VPS_HOST`, `VPS_USER`,
+   `VPS_SSH_KEY` (Settings → Secrets → Actions), then run the
+   "Deploy to VPS" workflow (Actions tab → Run workflow). The server
+   needs Docker + compose plugin; app serves on port 8000.
+3. **Any VPS manually:** `git clone` this repo, `docker compose up -d --build`.
+
 New tools: **Resize/Convert Image**, **Passport Photo** (35×45 mm,
 face-aware crop, 4×6 print sheet), **PowerPoint/Office→PDF**
 (PPTX/XLSX/DOCX via LibreOffice; basic PPTX layout fallback without it),
