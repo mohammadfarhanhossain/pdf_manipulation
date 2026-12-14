@@ -9,7 +9,12 @@ services:
     environment:
       PDFM_DB_PATH: /data/pdfmanip.db
       PDFM_STORAGE_ROOT: /data/storage
-      # Optional overrides (unlimited by default), e.g.:
-      # PDFM_MAX_CONCURRENT_OPS: "4"
+      # Small-instance safety: queue heavy ops 2-at-a-time instead of OOM-killing
+      # on a 1-2 GB free VM. Remove/raise on bigger machines (0 = unlimited).
+      PDFM_MAX_CONCURRENT_OPS: "2"
       # PDFM_EXTRA_ORIGINS: "https://your-domain.example"
+    deploy:
+      resources:
+        limits:
+          memory: 1800M
     restart: unless-stopped

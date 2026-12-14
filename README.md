@@ -60,6 +60,26 @@ Deploy options from this repo:
    needs Docker + compose plugin; app serves on port 8000.
 3. **Any VPS manually:** `git clone` this repo, `docker compose up -d --build`.
 
+**Zero-budget option (5–10 users, always-on): Oracle Cloud Always Free VM.**
+Create a free account (card required for verification, no charge for the
+Always Free shapes), launch an Ubuntu VM (ARM A1 or the AMD micro shape;
+free-tier specs/capacity vary by region), then on the VM:
+
+```bash
+curl -fsSL https://get.docker.com | sh
+git clone https://github.com/mohammadfarhanhossain/pdf_manipulation.git app
+cd app && docker compose up -d --build
+# add swap (helps with LibreOffice/OCR spikes on small RAM):
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+```
+
+Open port 8000 in the cloud security list + OS firewall. The compose
+defaults cap heavy concurrency at 2 and container memory at 1800M, which
+is the right safe default for a 1–2 GB instance with a handful of users.
+Render's free plan is the no-VPS alternative, but its filesystem is
+ephemeral without a paid disk (accounts/files reset on restart) and
+512 MB RAM will struggle with LibreOffice — fine for a short demo only.
+
 New tools: **Resize/Convert Image**, **Passport Photo** (35×45 mm,
 face-aware crop, 4×6 print sheet), **PowerPoint/Office→PDF**
 (PPTX/XLSX/DOCX via LibreOffice; basic PPTX layout fallback without it),
