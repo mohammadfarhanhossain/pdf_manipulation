@@ -49,6 +49,11 @@ class Server:
         self.base = f"http://127.0.0.1:{self.port}"
         self.tmp = tempfile.mkdtemp(prefix="pdfm_test_")
         env = dict(os.environ)
+        # Force the SQLite backend: a non-Postgres DATABASE_URL wins over any
+        # local .env (Neon/Supabase) the developer machine may have.
+        env["DATABASE_URL"] = "disabled-for-tests"
+        env.pop("SUPABASE_URL", None)
+        env.pop("SUPABASE_SERVICE_ROLE_KEY", None)
         env["PDFM_DB_PATH"] = os.path.join(self.tmp, "test.db")
         env["PDFM_STORAGE_ROOT"] = os.path.join(self.tmp, "storage")
         # Use production defaults (unlimited concurrency/storage) unless the
@@ -919,6 +924,28 @@ class SmokeTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertIn(b"Hello OCR world", body)
+
+
+class PgCursorIterationTests(unittest.TestCase):
+    """_PgCursor must be iterable like sqlite3 cursors (Neon/Postgres path).
+
+    Regression: fifo_cleanup iterates SELECT results directly; on Postgres
+    that raised TypeError: '_PgCursor' object is not iterable.
+    """
+
+    def test_cursor_iteration(self):
+        sys.path.insert(0, str(ROOT))
+        from app.database import _PgCursor
+
+        class FakeCur:
+            def __init__(self, rows):
+                self._rows = iter(rows)
+
+            def __iter__(self):
+                return self._rows
+
+        cur = _PgCursor(FakeCur([{"stored_name": "a.pdf"}, {"stored_name": "b.pdf"}]))
+        self.assertEqual({r["stored_name"] for r in cur}, {"a.pdf", "b.pdf"})
 
 
 if __name__ == "__main__":

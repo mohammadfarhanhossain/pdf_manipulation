@@ -238,14 +238,22 @@ Invisible input-copy orphans (not user outputs) are still purged beyond
 
 ## Memory notes (unlimited file sizes)
 
-Most tools process in memory (bytes-based engine). Measured peak RAM
-for an 86 MB PDF: compress ≈ +225 MB, merge (172 MB in) ≈ +667 MB,
-PDF→images ≈ +645 MB — budget roughly **2.5–4× input size per concurrent
-operation** there (set `PDFM_MAX_CONCURRENT_OPS` to bound parallelism).
-**Merge, Compress, PDF→Images and Chat now spool uploads to disk and
-stream outputs from disk** (path-based engine + `FileResponse`), so
-their RAM stays bounded even for multi-GB files; the remaining tools
-still use the bytes engine.
+**Split, Organize, Rotate, Merge, Compress, PDF→Images, Images→PDF,
+PDF→Word/Excel/Text, Watermark, Text overlay, Page numbers,
+Protect/Unlock, Repair, Extract images, Crop, OCR (text + searchable),
+Redact, Form fill/fields, Sign (drawn + certificate), Compare,
+Office→PDF, Batch, Summarize (input side) and Chat spool uploads to
+disk and process by path, streaming outputs back with `FileResponse`
+— their RAM stays bounded even for multi-GB files (PyMuPDF memory-maps
+the spooled input; only one page/image is materialized at a time).
+Every engine function still accepts plain bytes and returns bytes when
+called without `out_path`, so existing callers are unaffected. Only
+the image-centric tools (image resize, passport photo, background
+removal) and text/docx→PDF still process in memory, because PIL/docx
+hold the decoded image/document in RAM regardless of how the input is
+delivered. (Historically, the old bytes engine peaked at ~2.5–4× input
+size per concurrent operation — set `PDFM_MAX_CONCURRENT_OPS` to bound
+parallelism.)
 
 ## Tests
 
@@ -255,7 +263,9 @@ still use the bytes engine.
 
 Starts a throwaway server with isolated temp DB/storage and exercises
 auth, merge, text extraction, Bengali doc-to-pdf, EXIF image import,
-file list/download/delete, and (if tesseract is present) OCR.
+file list/download/delete, and (if tesseract is present) OCR. The
+harness forces SQLite (`DATABASE_URL=disabled-for-tests`), so a local
+`.env` pointing at Neon/Postgres is never touched by the tests.
 
 ## Layout
 

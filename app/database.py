@@ -54,6 +54,11 @@ class _PgCursor:
     def fetchall(self):
         return self._cur.fetchall()
 
+    def __iter__(self):
+        # sqlite3 cursors are directly iterable; mirror that so set/list
+        # comprehensions over SELECT results work on Postgres too.
+        return iter(self._cur)
+
     @property
     def lastrowid(self):
         # psycopg has no lastrowid; INSERTs that need the id use RETURNING.

@@ -29,7 +29,6 @@ from app.storage import (
     delete_file,
     ensure_local_copy,
     fifo_cleanup,
-    read_file,
     save_file,
     sync_file,
     unique_stored_name,
@@ -457,10 +456,9 @@ def admin_delete_user(target: str, admin: str = Depends(require_admin)):
 def pdf_info(file: UploadFile = File(...), username: str = Depends(require_user)):
     conn = get_conn()
     try:
-        data = file.file.read()
-        stored_in = unique_stored_name(username, file.filename or "input.pdf", "input")
-        save_file(username, stored_in, data)
-        info = pdf_engine.get_pdf_info(data, max_thumbs=int(os.environ.get("PDFM_MAX_THUMBS", "200")))
+        stored_in, in_path = _spool_upload(username, file)
+        info = pdf_engine.get_pdf_info(in_path, max_thumbs=int(os.environ.get("PDFM_MAX_THUMBS", "200")))
+        sync_file(username, stored_in)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -516,11 +514,15 @@ def split(
 ):
     conn = get_conn()
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        out, fname, mtype = pdf_engine.split_pdf(data, mode=mode, ranges=ranges, every_n=every_n)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.split_pdf(in_path, mode=mode, ranges=ranges, every_n=every_n, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "split")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -530,7 +532,7 @@ def split(
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("split", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -549,11 +551,11 @@ def organize(
         order = [int(x.strip()) for x in page_order.split(",") if x.strip()]
         if not order:
             raise ValueError("Page order cannot be empty.")
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.organize_pdf(data, order)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "organized.pdf", "organized")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.organize_pdf(in_path, order, out_path=out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -563,7 +565,7 @@ def organize(
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("organize", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -606,11 +608,11 @@ def rotate(
 ):
     conn = get_conn()
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.rotate_pdf(data, angle=angle, pages=pages)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "rotated.pdf", "rotated")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.rotate_pdf(in_path, angle=angle, pages=pages, out_path=out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -620,7 +622,7 @@ def rotate(
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("rotate", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -672,12 +674,11 @@ def images_to_pdf(
 ):
     conn = get_conn()
     try:
-        contents = [f.file.read() for f in files]
-        for f, c in zip(files, contents):
-            save_file(username, unique_stored_name(username, f.filename or "input.jpg", "input"), c)
-        result = pdf_engine.images_to_pdf(contents, page_size=page_size, orientation=orientation)
+        paths = [_spool_upload(username, f)[1] for f in files]
         stored_out = unique_stored_name(username, os.path.splitext(files[0].filename or "images_converted.pdf")[0] + ".pdf", "images-to-pdf")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.images_to_pdf(paths, page_size=page_size, orientation=orientation, out_path=out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -687,7 +688,7 @@ def images_to_pdf(
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("images-to-pdf", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -699,11 +700,11 @@ def images_to_pdf(
 def pdf_to_word(file: UploadFile = File(...), username: str = Depends(require_user)):
     conn = get_conn()
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.pdf_to_word(data)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, os.path.splitext(file.filename or "converted.docx")[0] + ".docx", "pdf-to-word")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.pdf_to_word(in_path, out_path=out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -713,11 +714,7 @@ def pdf_to_word(file: UploadFile = File(...), username: str = Depends(require_us
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(
-            result,
-            stored_out,
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        )
+        return _file_download(out_path, stored_out, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     except Exception as e:
         _log_error("pdf-to-word", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -729,11 +726,11 @@ def pdf_to_word(file: UploadFile = File(...), username: str = Depends(require_us
 def pdf_to_excel(file: UploadFile = File(...), username: str = Depends(require_user)):
     conn = get_conn()
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.pdf_to_excel(data)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, os.path.splitext(file.filename or "extracted.xlsx")[0] + ".xlsx", "pdf-to-excel")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.pdf_to_excel(in_path, out_path=out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -743,11 +740,7 @@ def pdf_to_excel(file: UploadFile = File(...), username: str = Depends(require_u
         job_row = conn.execute("SELECT id FROM file_jobs WHERE stored_name = ?", (stored_out,)).fetchone()
         job_id = job_row["id"] if job_row else 0
         fifo_cleanup(username, current_job_id=job_id)
-        return _download_response(
-            result,
-            stored_out,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+        return _file_download(out_path, stored_out, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     except Exception as e:
         _log_error("pdf-to-excel", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -758,13 +751,17 @@ def pdf_to_excel(file: UploadFile = File(...), username: str = Depends(require_u
 @app.post("/api/pdf-to-text")
 def pdf_to_text(file: UploadFile = File(...), as_html: bool = Form(False), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        out, fname, mtype = pdf_engine.pdf_to_text(data, as_html=as_html)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.pdf_to_text(in_path, as_html=as_html, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "pdf-to-text")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         _record_job(username, fname, stored_out, "pdf-to-text")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("pdf-to-text", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -795,15 +792,15 @@ def watermark(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.watermark_pdf(
-            data, text=text, opacity=opacity, font_size=font_size, angle=angle
-        )
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "watermarked.pdf", "watermark")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.watermark_pdf(
+            in_path, text=text, opacity=opacity, font_size=font_size, angle=angle, out_path=out_path
+        )
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "watermarked.pdf", stored_out, "watermark")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("watermark", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -820,15 +817,15 @@ def add_text(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.add_text_overlay(
-            data, text=text, x=x, y=y, font_size=font_size, pages=pages
-        )
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "text_overlay.pdf", "add-text")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.add_text_overlay(
+            in_path, text=text, x=x, y=y, font_size=font_size, pages=pages, out_path=out_path
+        )
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "text_overlay.pdf", stored_out, "add-text")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("add-text", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -843,13 +840,13 @@ def page_numbers(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.add_page_numbers(data, position=position, start_num=start_num, fmt=fmt)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "numbered.pdf", "page-numbers")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.add_page_numbers(in_path, position=position, start_num=start_num, fmt=fmt, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "numbered.pdf", stored_out, "page-numbers")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("page-numbers", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -858,13 +855,13 @@ def page_numbers(
 @app.post("/api/protect")
 def protect(file: UploadFile = File(...), password: str = Form(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.protect_pdf(data, password=password)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "protected.pdf", "protect")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.protect_pdf(in_path, password=password, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "protected.pdf", stored_out, "protect")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("protect", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -873,13 +870,13 @@ def protect(file: UploadFile = File(...), password: str = Form(...), username: s
 @app.post("/api/unlock")
 def unlock(file: UploadFile = File(...), password: str = Form(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.unlock_pdf(data, password=password)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "unlocked.pdf", "unlock")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.unlock_pdf(in_path, password=password, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "unlocked.pdf", stored_out, "unlock")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("unlock", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -888,13 +885,13 @@ def unlock(file: UploadFile = File(...), password: str = Form(...), username: st
 @app.post("/api/repair")
 def repair(file: UploadFile = File(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.repair_pdf(data)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "repaired.pdf", "repair")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.repair_pdf(in_path, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "repaired.pdf", stored_out, "repair")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("repair", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -903,13 +900,13 @@ def repair(file: UploadFile = File(...), username: str = Depends(require_user)):
 @app.post("/api/extract-images")
 def extract_images(file: UploadFile = File(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.extract_images(data)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, os.path.splitext(file.filename or "extracted_images.zip")[0] + ".zip", "extract-images")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.extract_images(in_path, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, os.path.splitext(file.filename or "extracted_images.zip")[0] + ".zip", stored_out, "extract-images")
-        return _download_response(result, stored_out, "application/zip")
+        return _file_download(out_path, stored_out, "application/zip")
     except Exception as e:
         _log_error("extract-images", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -925,13 +922,13 @@ def crop(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.crop_pdf(data, top=top, right=right, bottom=bottom, left=left)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "cropped.pdf", "crop")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.crop_pdf(in_path, top=top, right=right, bottom=bottom, left=left, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "cropped.pdf", stored_out, "crop")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("crop", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -940,13 +937,17 @@ def crop(
 @app.post("/api/ocr")
 def ocr(file: UploadFile = File(...), lang: str = Form("eng"), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        out, fname, mtype = pdf_engine.ocr_pdf(data, lang=lang)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.ocr_pdf(in_path, lang=lang, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "ocr")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         _record_job(username, fname, stored_out, "ocr")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("ocr", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -960,14 +961,14 @@ def ocr_to_searchable_pdf(
 ):
     """OCR scanned pages and return a searchable PDF (invisible text layer)."""
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.ocr_pdf_to_searchable_pdf(data, lang=lang)
+        _stored_in, in_path = _spool_upload(username, file)
         out_name = os.path.splitext(file.filename or "searchable.pdf")[0] + ".pdf"
         stored_out = unique_stored_name(username, out_name, "ocr-pdf")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.ocr_pdf_to_searchable_pdf(in_path, lang=lang, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, out_name, stored_out, "ocr-pdf")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("ocr-pdf", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -998,14 +999,14 @@ def image_resize(
 @app.post("/api/office-to-pdf")
 def office_to_pdf_endpoint(file: UploadFile = File(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pptx", "input"), data)
-        result = pdf_engine.office_to_pdf(data, file.filename or "input.pptx")
+        _stored_in, in_path = _spool_upload(username, file)
         out_name = os.path.splitext(file.filename or "converted.pdf")[0] + ".pdf"
         stored_out = unique_stored_name(username, out_name, "office-to-pdf")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.office_to_pdf(in_path, file.filename or "input.pptx", out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, out_name, stored_out, "office-to-pdf")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("office-to-pdf", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1018,13 +1019,13 @@ def summarize_pdf_endpoint(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        out, fname, mtype = pdf_engine.summarize_pdf(data, max_sentences=max_sentences)
+        _stored_in, in_path = _spool_upload(username, file)
+        out, fname, mtype = pdf_engine.summarize_pdf(in_path, max_sentences=max_sentences)
         stored_out = unique_stored_name(username, fname, "summarize-pdf")
+        out_path = os.path.join(user_storage_path(username), stored_out)
         save_file(username, stored_out, out)
         _record_job(username, fname, stored_out, "summarize-pdf")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("summarize-pdf", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1120,9 +1121,8 @@ def chat_pdf(
                 result = pdf_engine.answer_multi_doc(labeled_indexes, question, history=history_list)
                 source_name = "multi.pdf"
         elif file is not None:
-            data = file.file.read()
-            save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-            result = pdf_engine.answer_pdf_question(data, question, history=history_list)
+            _stored_in, in_path = _spool_upload(username, file)
+            result = pdf_engine.answer_pdf_question(in_path, question, history=history_list, is_path=True)
             source_name = file.filename or "input.pdf"
         else:
             raise ValueError("Please upload a PDF or provide a previously indexed document.")
@@ -1185,8 +1185,8 @@ def remove_bg(file: UploadFile = File(...), username: str = Depends(require_user
 def form_fields(file: UploadFile = File(...), username: str = Depends(require_user)):
     """List AcroForm fields of a PDF: {fields: [{name, type, value, options}]}."""
     try:
-        data = file.file.read()
-        return pdf_engine.get_pdf_form_fields(data)
+        _stored_in, in_path = _spool_upload(username, file)
+        return pdf_engine.get_pdf_form_fields(in_path)
     except Exception as e:
         _log_error("form-fields", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1206,14 +1206,14 @@ def fill_form(
             parsed_values = _json.loads(values) if values else {}
         except Exception:
             raise ValueError('Form values must be valid JSON, e.g. {"name": "Rahim"}.')
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.fill_pdf_form(data, parsed_values)
+        _stored_in, in_path = _spool_upload(username, file)
         out_name = os.path.splitext(file.filename or "filled.pdf")[0] + ".pdf"
         stored_out = unique_stored_name(username, out_name, "fill-form")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.fill_pdf_form(in_path, parsed_values, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, out_name, stored_out, "fill-form")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("fill-form", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1457,9 +1457,8 @@ def chat_pdf_stream(
             labeled = loaded if len(loaded) > 1 else [(None, loaded[0][1])]
             source_name = doc_ids[0]
         elif file is not None:
-            data = file.file.read()
-            save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-            index, _, _ = pdf_engine.build_chat_index_from_pdf(data, is_path=False)
+            _stored_in, in_path = _spool_upload(username, file)
+            index, _, _ = pdf_engine.build_chat_index_from_pdf(in_path, is_path=True)
             labeled = [(None, index)]
             source_name = file.filename or "input.pdf"
         else:
@@ -1522,18 +1521,18 @@ def sign_cert(
     The certificate bytes are used in-memory only and are NOT stored.
     """
     try:
-        data = file.file.read()
+        _stored_in, in_path = _spool_upload(username, file)
         cert_data = cert_file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.sign_pdf_cert(
-            data, cert_data, cert_password,
-            reason=reason, location=location, signer_name=signer_name,
-        )
         out_name = os.path.splitext(file.filename or "signed.pdf")[0] + "_signed.pdf"
         stored_out = unique_stored_name(username, out_name, "sign-cert")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.sign_pdf_cert(
+            in_path, cert_data, cert_password,
+            reason=reason, location=location, signer_name=signer_name, out_path=out_path,
+        )
+        sync_file(username, stored_out)
         _record_job(username, out_name, stored_out, "sign-cert")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("sign-cert", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1551,21 +1550,22 @@ def sign(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.sign_pdf(
-            data,
+        _stored_in, in_path = _spool_upload(username, file)
+        stored_out = unique_stored_name(username, file.filename or "signed.pdf", "sign")
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.sign_pdf(
+            in_path,
             sig_data_url=sig_data_url,
             page_num=page_num,
             pages=pages,
             x_pct=x_pct,
             y_pct=y_pct,
             width_pct=width_pct,
+            out_path=out_path,
         )
-        stored_out = unique_stored_name(username, file.filename or "signed.pdf", "sign")
-        save_file(username, stored_out, result)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "signed.pdf", stored_out, "sign")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("sign", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1576,15 +1576,14 @@ def compare(files: List[UploadFile] = File(...), username: str = Depends(require
     if len(files) != 2:
         raise HTTPException(status_code=400, detail="Please upload exactly 2 PDF files to compare.")
     try:
-        b1 = files[0].file.read()
-        b2 = files[1].file.read()
-        save_file(username, unique_stored_name(username, files[0].filename or "a.pdf", "input"), b1)
-        save_file(username, unique_stored_name(username, files[1].filename or "b.pdf", "input"), b2)
-        result = pdf_engine.compare_pdfs(b1, b2)
+        _s1, p1 = _spool_upload(username, files[0])
+        _s2, p2 = _spool_upload(username, files[1])
         stored_out = unique_stored_name(username, "comparison_report.html", "compare")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.compare_pdfs(p1, p2, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, "comparison_report.html", stored_out, "compare")
-        return _download_response(result, stored_out, "text/html")
+        return _file_download(out_path, stored_out, "text/html")
     except Exception as e:
         _log_error("compare", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1593,13 +1592,13 @@ def compare(files: List[UploadFile] = File(...), username: str = Depends(require
 @app.post("/api/redact")
 def redact(file: UploadFile = File(...), terms: str = Form(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.pdf", "input"), data)
-        result = pdf_engine.redact_pdf(data, terms=terms)
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, file.filename or "redacted.pdf", "redact")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.redact_pdf(in_path, terms=terms, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, file.filename or "redacted.pdf", stored_out, "redact")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("redact", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1617,8 +1616,8 @@ def download(stored_name: str, username: str = Depends(require_user)):
         conn.close()
     if not job:
         raise HTTPException(status_code=404, detail="File not found or not owned by you")
-    data = read_file(username, stored_name)
-    if data is None:
+    fpath = ensure_local_copy(username, stored_name)
+    if not fpath:
         raise HTTPException(status_code=404, detail="File missing from storage")
     media_types = {
         ".pdf": "application/pdf",
@@ -1632,7 +1631,7 @@ def download(stored_name: str, username: str = Depends(require_user)):
         ".png": "image/png",
     }
     ext = os.path.splitext(stored_name)[1].lower()
-    return _download_response(data, job["original_name"], media_types.get(ext, "application/octet-stream"))
+    return _file_download(fpath, job["original_name"], media_types.get(ext, "application/octet-stream"))
 
 
 @app.get("/api/files")
@@ -1690,14 +1689,14 @@ def batch(
     try:
         items = []
         for f in files:
-            c = f.file.read()
-            save_file(username, unique_stored_name(username, f.filename or f"file_{len(items)}.pdf", "input"), c)
-            items.append((f.filename or f"file_{len(items)}.pdf", c))
-        result = pdf_engine.batch_process(items, action=action, param=param)
+            _stored_in, in_path = _spool_upload(username, f)
+            items.append((f.filename or f"file_{len(items)}.pdf", in_path))
         stored_out = unique_stored_name(username, "batch_output.zip", "batch")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.batch_process(items, action=action, param=param, out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, "batch_output.zip", stored_out, f"batch:{action}")
-        return _download_response(result, stored_out, "application/zip")
+        return _file_download(out_path, stored_out, "application/zip")
     except Exception as e:
         _log_error("batch", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
