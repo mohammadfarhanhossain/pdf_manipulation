@@ -83,8 +83,12 @@ Deploy options from this repo:
   generous RAM, sleep after inactivity and wake on visit; storage is
   ephemeral, so accounts/files reset on restart — fine for a demo/profile.
 - **Render free:** use `render.yaml` (now set to the free plan). No card
-  needed, but the filesystem is ephemeral (data resets on restart) and
-  512 MB RAM is tight for LibreOffice — demo-grade only.
+  needed. Set `DATABASE_URL` (Neon/Postgres connection string) in the
+  Render dashboard env settings so accounts/jobs/chat sessions persist;
+  uploaded files still live on the ephemeral disk (reset on
+  restart/redeploy) unless Supabase Storage sync is also configured
+  (see *Cloud backends* above). 512 MB RAM is tight for LibreOffice —
+  demo-grade only, fine for 5–10 users.
 
 **Instant public demo (no card, laptop on): Serveo tunnel.**
 Serveo gives a public HTTPS URL over plain SSH — no account or card:

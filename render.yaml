@@ -1,13 +1,17 @@
 # Render blueprint: https://render.com/docs/blueprint-spec
-# One-click: Render dashboard -> New -> Blueprint -> select this repo -> Apply.
+# One-click: Render dashboard -> New -> Blueprint -> select this repo -> Apply,
+# then set DATABASE_URL (Neon/Postgres connection string) in the dashboard
+# env settings (prompted via sync:false below) so accounts/jobs/chat persist.
 # No credit card needed on the free plan. Free-plan caveats (demo-grade):
-# - Filesystem is ephemeral: SQLite DB + uploads reset on restart/redeploy
-#   (users must re-register; stored outputs are lost). Stateless tools
-#   (upload -> process -> download) keep working regardless.
+# - Filesystem is ephemeral: with DATABASE_URL set, accounts persist in Neon
+#   but uploaded/stored files still reset on restart/redeploy unless
+#   Supabase Storage sync is configured (SUPABASE_URL +
+#   SUPABASE_SERVICE_ROLE_KEY below). Without DATABASE_URL the local SQLite
+#   DB on the ephemeral disk resets too (users must re-register).
 # - Service spins down when idle and wakes on the next request (~1 min).
 # - 512 MB RAM is tight for LibreOffice/rembg; heavy ops may fail or be slow.
 #   PPTX still works via the built-in fallback renderer.
-# For persistence, upgrade the plan/add the paid disk back (mountPath /data).
+# For full persistence, upgrade the plan/add the paid disk back (mountPath /data).
 services:
   - type: web
     name: pdf-manipulator
@@ -23,3 +27,10 @@ services:
         value: "1"
       - key: PDFM_MAX_CONCURRENT_OPS
         value: "1"
+      # Set in the Render dashboard (never commit real values):
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
