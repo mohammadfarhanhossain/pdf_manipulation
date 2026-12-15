@@ -2,6 +2,32 @@ import os
 import sqlite3
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load_dotenv() -> None:
+    """Load KEY=VAL lines from <project>/.env into os.environ (setdefault).
+
+    Real environment variables take precedence. .env is gitignored and
+    must never be committed (it may contain DATABASE_URL secrets).
+    """
+    env_path = os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
 DB_PATH = os.environ.get("PDFM_DB_PATH") or os.path.join(BASE_DIR, "pdfmanip.db")
 STORAGE_ROOT = os.environ.get("PDFM_STORAGE_ROOT") or os.path.join(BASE_DIR, "storage")
 os.makedirs(STORAGE_ROOT, exist_ok=True)
