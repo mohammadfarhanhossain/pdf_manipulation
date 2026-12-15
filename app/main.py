@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import List
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
@@ -149,24 +149,6 @@ def require_admin(username: str = Depends(require_user)) -> str:
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-
-def _download_response(data: bytes, filename: str, media_type: str) -> Response:
-    # RFC 5987 encoding: ASCII fallback in filename= plus full UTF-8 name in
-    # filename*= (raw non-ASCII in a header crashes latin-1 encoding -> 500).
-    from urllib.parse import quote
-
-    ascii_fallback = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename) or "download"
-    encoded = quote(filename, safe="")
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": (
-                f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
-            )
-        },
-    )
 
 
 def _log_error(label: str, exc: Exception) -> None:
@@ -770,13 +752,13 @@ def pdf_to_text(file: UploadFile = File(...), as_html: bool = Form(False), usern
 @app.post("/api/doc-to-pdf")
 def doc_to_pdf(file: UploadFile = File(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "document.txt", "input"), data)
-        result = pdf_engine.text_or_docx_to_pdf(data, file.filename or "document.txt")
+        _stored_in, in_path = _spool_upload(username, file)
         stored_out = unique_stored_name(username, os.path.splitext(file.filename or "converted.pdf")[0] + ".pdf", "doc-to-pdf")
-        save_file(username, stored_out, result)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        pdf_engine.text_or_docx_to_pdf(in_path, file.filename or "document.txt", out_path=out_path)
+        sync_file(username, stored_out)
         _record_job(username, os.path.splitext(file.filename or "converted.pdf")[0] + ".pdf", stored_out, "doc-to-pdf")
-        return _download_response(result, stored_out, "application/pdf")
+        return _file_download(out_path, stored_out, "application/pdf")
     except Exception as e:
         _log_error("doc-to-pdf", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -984,13 +966,17 @@ def image_resize(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.jpg", "input"), data)
-        out, fname, mtype = pdf_engine.resize_image(data, width=width, height=height, fmt=fmt, quality=quality)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.resize_image(in_path, width=width, height=height, fmt=fmt, quality=quality, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "image-resize")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         _record_job(username, fname, stored_out, "image-resize")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("image-resize", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1154,13 +1140,17 @@ def passport_photo(
     username: str = Depends(require_user),
 ):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.jpg", "input"), data)
-        out, fname, mtype = pdf_engine.make_passport_photo(data, copies=copies, out_type=out_type)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.make_passport_photo(in_path, copies=copies, out_type=out_type, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "passport-photo")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         _record_job(username, fname, stored_out, "passport-photo")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("passport-photo", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))
@@ -1169,13 +1159,17 @@ def passport_photo(
 @app.post("/api/remove-bg")
 def remove_bg(file: UploadFile = File(...), username: str = Depends(require_user)):
     try:
-        data = file.file.read()
-        save_file(username, unique_stored_name(username, file.filename or "input.jpg", "input"), data)
-        out, fname, mtype = pdf_engine.remove_background(data)
+        _stored_in, in_path = _spool_upload(username, file)
+        import uuid as _uuid
+
+        tmp_path = os.path.join(user_storage_path(username), f".tmp_{_uuid.uuid4().hex}")
+        produced_path, fname, mtype = pdf_engine.remove_background(in_path, out_path=tmp_path)
         stored_out = unique_stored_name(username, fname, "remove-bg")
-        save_file(username, stored_out, out)
+        out_path = os.path.join(user_storage_path(username), stored_out)
+        os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         _record_job(username, fname, stored_out, "remove-bg")
-        return _download_response(out, stored_out, mtype)
+        return _file_download(out_path, stored_out, mtype)
     except Exception as e:
         _log_error("remove-bg", e)
         raise HTTPException(status_code=400, detail=_error_detail(e))

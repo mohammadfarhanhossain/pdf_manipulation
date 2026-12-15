@@ -314,18 +314,21 @@ def images_to_pdf(
 
 
 def resize_image(
-    image_bytes: bytes,
+    source,
     width: int = 0,
     height: int = 0,
     fmt: str = "jpg",
     quality: int = 85,
+    out_path=None,
 ) -> Tuple[bytes, str, str]:
     """Resize an image (preserve aspect ratio if only one dimension given).
 
-    fmt: 'jpg' | 'png' | 'webp'. Returns (bytes, filename, media_type).
+    fmt: 'jpg' | 'png' | 'webp'. Source may be bytes or a disk path.
+    Returns (bytes-or-out_path, filename, media_type); with out_path the
+    resized image is written straight there.
     """
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -343,19 +346,34 @@ def resize_image(
         img = img.resize(new_size, Image.Resampling.LANCZOS)
 
     fmt = fmt.lower()
-    buf = io.BytesIO()
     if fmt in ("jpg", "jpeg"):
-        _to_rgb(img).save(buf, format="JPEG", quality=max(1, min(100, quality)), optimize=True)
-        return buf.getvalue(), "resized.jpg", "image/jpeg"
-    if fmt == "webp":
-        img.save(buf, format="WEBP", quality=max(1, min(100, quality)))
-        return buf.getvalue(), "resized.webp", "image/webp"
-    img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue(), "resized.png", "image/png"
+        fname, mtype = "resized.jpg", "image/jpeg"
+
+        def _save(dest):
+            _to_rgb(img).save(dest, format="JPEG", quality=max(1, min(100, quality)), optimize=True)
+
+    elif fmt == "webp":
+        fname, mtype = "resized.webp", "image/webp"
+
+        def _save(dest):
+            img.save(dest, format="WEBP", quality=max(1, min(100, quality)))
+
+    else:
+        fname, mtype = "resized.png", "image/png"
+
+        def _save(dest):
+            img.save(dest, format="PNG", optimize=True)
+
+    if out_path:
+        _save(str(out_path))
+        return str(out_path), fname, mtype
+    buf = io.BytesIO()
+    _save(buf)
+    return buf.getvalue(), fname, mtype
 
 
 def make_passport_photo(
-    image_bytes: bytes, copies: int = 8, out_type: str = "sheet-pdf"
+    source, copies: int = 8, out_type: str = "sheet-pdf", out_path=None
 ) -> Tuple[bytes, str, str]:
     """Crop a portrait passport photo (35×45 mm @300dpi) with face-aware crop.
 
@@ -364,7 +382,7 @@ def make_passport_photo(
     Background is left as-is (use Remove Background first if needed).
     """
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -407,6 +425,9 @@ def make_passport_photo(
     photo = crop.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
     if out_type == "single-jpg":
+        if out_path:
+            photo.save(str(out_path), format="JPEG", quality=92)
+            return str(out_path), "passport_photo.jpg", "image/jpeg"
         buf = io.BytesIO()
         photo.save(buf, format="JPEG", quality=92)
         return buf.getvalue(), "passport_photo.jpg", "image/jpeg"
@@ -439,10 +460,9 @@ def make_passport_photo(
             page.insert_image(fitz.Rect(x0, y0, x0 + cell_w, y0 + cell_h),
                               stream=photo_bytes, keep_proportion=True)
             placed += 1
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(out, out_path, garbage=3, deflate=True)
     out.close()
-    return buf.getvalue(), "passport_photos_4x6.pdf", "application/pdf"
+    return saved, "passport_photos_4x6.pdf", "application/pdf"
 
 
 def fill_pdf_form(source, values, out_path=None):
@@ -511,7 +531,7 @@ def get_pdf_form_fields(source) -> dict:
     return {"fields": fields}
 
 
-def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
+def remove_background(source, out_path=None) -> Tuple[bytes, str, str]:
     """Remove image background with rembg (u2net). Returns PNG with alpha.
 
     The model (~170 MB) downloads on first use to the rembg cache dir.
@@ -524,7 +544,7 @@ def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
             "Background removal is unavailable on the server (rembg package not installed)."
         ) from exc
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -546,6 +566,9 @@ def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
         raise ValueError(
             f"Background removal failed (model may still be downloading). Error: {exc}"
         ) from exc
+    if out_path:
+        out.save(str(out_path), format="PNG")
+        return str(out_path), "no_background.png", "image/png"
     buf = io.BytesIO()
     out.save(buf, format="PNG")
     return buf.getvalue(), "no_background.png", "image/png"
@@ -723,12 +746,22 @@ def pdf_to_text(source, as_html: bool = False, out_path=None) -> Tuple[bytes, st
     return content, fname, mtype
 
 
-def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
-    """Convert .txt or .docx (or legacy .doc via LibreOffice) to PDF."""
+def text_or_docx_to_pdf(source, filename: str, out_path=None):
+    """Convert .txt or .docx (or legacy .doc via LibreOffice) to PDF.
+
+    Source may be bytes or a disk path; with out_path the PDF is written
+    straight there and the path returned, otherwise PDF bytes are returned.
+    """
     lines: list = []
     lower_name = filename.lower()
     ole_magic = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-    is_legacy_doc = lower_name.endswith(".doc") or file_bytes[:8] == ole_magic
+    is_path = isinstance(source, (str, os.PathLike))
+    if is_path:
+        with open(str(source), "rb") as _f:
+            header = _f.read(8)
+    else:
+        header = bytes(source)[:8]
+    is_legacy_doc = lower_name.endswith(".doc") or header == ole_magic
 
     # Full-fidelity path for Word files when LibreOffice is available
     # (preserves images, styles, tables). Falls back to the basic renderer.
@@ -736,9 +769,9 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         if _find_soffice():
             office_name = filename
             if not lower_name.endswith((".docx", ".doc")):
-                office_name = "input.docx" if file_bytes[:2] == b"PK" else "input.doc"
+                office_name = "input.docx" if header[:2] == b"PK" else "input.doc"
             try:
-                return office_to_pdf(file_bytes, office_name)
+                return office_to_pdf(source, office_name, out_path=out_path)
             except Exception as exc:
                 log.warning("LibreOffice Word conversion failed, using basic renderer: %s", exc)
         if is_legacy_doc:
@@ -751,7 +784,7 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         from docx.table import Table as DocxTable
         from docx.text.paragraph import Paragraph as DocxParagraph
 
-        doc = Document(io.BytesIO(file_bytes))
+        doc = Document(str(source)) if is_path else Document(io.BytesIO(source))
         blip_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
         embed_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 
@@ -793,15 +826,23 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         if _find_soffice():
             try:
                 _doc = Document()
-                _lines = file_bytes.decode("utf-8", errors="replace").splitlines() or [""]
+                if is_path:
+                    with open(str(source), encoding="utf-8", errors="replace") as _f:
+                        _lines = _f.read().splitlines() or [""]
+                else:
+                    _lines = source.decode("utf-8", errors="replace").splitlines() or [""]
                 for _line in _lines:
                     _doc.add_paragraph(_line)
                 _buf = io.BytesIO()
                 _doc.save(_buf)
-                return office_to_pdf(_buf.getvalue(), "input.docx")
+                return office_to_pdf(_buf.getvalue(), "input.docx", out_path=out_path)
             except Exception as exc:
                 log.warning("txt via LibreOffice failed, using basic renderer: %s", exc)
-        lines = file_bytes.decode("utf-8", errors="replace").splitlines()
+        if is_path:
+            with open(str(source), encoding="utf-8", errors="replace") as _f:
+                lines = _f.read().splitlines()
+        else:
+            lines = source.decode("utf-8", errors="replace").splitlines()
 
     # Use a Unicode font when available (Nirmala UI on Windows covers
     # Bengali/Devanagari etc.); the built-in Helvetica (WinAnsi) destroys
@@ -825,8 +866,12 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         except Exception as exc:
             log.warning("Could not register %s (%s); trying next font.", font_path, exc)
 
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
+    if out_path:
+        buf = None
+        c = canvas.Canvas(str(out_path), pagesize=A4)
+    else:
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
     font_size = 11
     max_width = width - 100  # 50pt margins each side
@@ -886,6 +931,8 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
             c.drawString(50, y, wrapped)
             y -= 16
     c.save()
+    if out_path:
+        return str(out_path)
     return buf.getvalue()
 
 

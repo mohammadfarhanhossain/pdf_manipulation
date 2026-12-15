@@ -247,11 +247,11 @@ disk and process by path, streaming outputs back with `FileResponse`
 — their RAM stays bounded even for multi-GB files (PyMuPDF memory-maps
 the spooled input; only one page/image is materialized at a time).
 Every engine function still accepts plain bytes and returns bytes when
-called without `out_path`, so existing callers are unaffected. Only
-the image-centric tools (image resize, passport photo, background
-removal) and text/docx→PDF still process in memory, because PIL/docx
-hold the decoded image/document in RAM regardless of how the input is
-delivered. (Historically, the old bytes engine peaked at ~2.5–4× input
+called without `out_path`, so existing callers are unaffected. The image-centric
+tools (image resize, passport photo, background removal) and
+text/docx→PDF also spool to disk now; PIL/docx/rembg still decode the
+image/document in RAM inherently, but the upload is never duplicated
+in memory and outputs are written straight to disk and streamed. (Historically, the old bytes engine peaked at ~2.5–4× input
 size per concurrent operation — set `PDFM_MAX_CONCURRENT_OPS` to bound
 parallelism.)
 
