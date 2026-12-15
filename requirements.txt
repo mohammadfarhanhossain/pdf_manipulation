@@ -16,5 +16,6 @@ fonttools==4.69.1
 fire==0.7.1
 rembg==2.0.65
 pyhanko==0.38.2
+psycopg[binary]==3.3.10
 python-pptx==1.0.2
 XlsxWriter==3.3.6

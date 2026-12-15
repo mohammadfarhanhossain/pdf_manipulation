@@ -1,8 +1,14 @@
+import http.client
+import json
+import logging
 import os
+import urllib.parse
 import uuid
 from typing import Optional
 
 from app.database import STORAGE_ROOT, get_conn
+
+log = logging.getLogger(__name__)
 
 # Unlimited by default (0 = no cap). Set env vars to re-enable quotas, e.g.
 # PDFM_MAX_STORAGE_PER_USER_MB=500 PDFM_MAX_FILES_PER_USER=100
@@ -30,16 +36,161 @@ def unique_stored_name(username: str, original_name: str, suffix: str) -> str:
     return f"{username}_{safe_base}_{suffix}_{uuid.uuid4().hex[:12]}.{ext}"
 
 
+# ---------------------------------------------------------------------------
+# Optional Supabase Storage sync: when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
+# are set, every local file is also persisted to a Supabase bucket (key =
+# "<username>/<stored_name>") so data survives ephemeral-container restarts.
+# Local files remain the working copy for path-based engine operations and
+# FileResponse streaming; the bucket is the durable copy.
+# ---------------------------------------------------------------------------
+
+_SUPABASE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "pdfmanipulator")
+_supabase_bucket_ready = False
+
+
+def supabase_enabled() -> bool:
+    return bool(os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"))
+
+
+def _sb_key(username: str, stored_name: str) -> str:
+    return f"{username}/{stored_name}"
+
+
+def _sb_conn():
+    parsed = urllib.parse.urlparse(os.environ["SUPABASE_URL"])
+    return http.client.HTTPSConnection(parsed.netloc, timeout=120)
+
+
+def _sb_headers(extra=None):
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _sb_ensure_bucket() -> None:
+    global _supabase_bucket_ready
+    if _supabase_bucket_ready:
+        return
+    conn = _sb_conn()
+    try:
+        body = json.dumps({"name": _SUPABASE_BUCKET, "public": False}).encode("utf-8")
+        conn.request(
+            "POST", "/storage/v1/bucket", body=body,
+            headers=_sb_headers({"Content-Type": "application/json"}),
+        )
+        resp = conn.getresponse()
+        resp.read()
+        # 200 = created, 400/409 = already exists — both fine.
+        _supabase_bucket_ready = True
+    finally:
+        conn.close()
+
+
+def _sb_put_file(key: str, local_path: str) -> None:
+    _sb_ensure_bucket()
+    size = os.path.getsize(local_path)
+    conn = _sb_conn()
+    try:
+        with open(local_path, "rb") as f:
+            conn.request(
+                "PUT",
+                f"/storage/v1/object/{_SUPABASE_BUCKET}/{urllib.parse.quote(key)}",
+                body=f,
+                headers=_sb_headers({
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(size),
+                    "x-upsert": "true",
+                }),
+            )
+            resp = conn.getresponse()
+            data = resp.read()
+            if resp.status >= 300:
+                raise RuntimeError(f"Supabase upload failed HTTP {resp.status}: {data[:200]!r}")
+    finally:
+        conn.close()
+
+
+def _sb_download_file(key: str, local_path: str) -> bool:
+    conn = _sb_conn()
+    try:
+        conn.request(
+            "GET",
+            f"/storage/v1/object/{_SUPABASE_BUCKET}/{urllib.parse.quote(key)}",
+            headers=_sb_headers(),
+        )
+        resp = conn.getresponse()
+        if resp.status == 404:
+            resp.read()
+            return False
+        if resp.status >= 300:
+            resp.read()
+            raise RuntimeError(f"Supabase download failed HTTP {resp.status}")
+        os.makedirs(os.path.dirname(local_path), exist_ok=True)
+        with open(local_path, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                f.write(chunk)
+        return True
+    finally:
+        conn.close()
+
+
+def _sb_delete(key: str) -> None:
+    conn = _sb_conn()
+    try:
+        conn.request(
+            "DELETE",
+            f"/storage/v1/object/{_SUPABASE_BUCKET}/{urllib.parse.quote(key)}",
+            headers=_sb_headers(),
+        )
+        resp = conn.getresponse()
+        resp.read()
+    finally:
+        conn.close()
+
+
+def sync_file(username: str, stored_name: str) -> None:
+    """Upload a local stored file to Supabase (no-op when disabled)."""
+    if not supabase_enabled():
+        return
+    local_path = os.path.join(user_storage_path(username), stored_name)
+    if not os.path.isfile(local_path):
+        return
+    try:
+        _sb_put_file(_sb_key(username, stored_name), local_path)
+    except Exception as exc:
+        log.warning("Supabase sync failed for %s: %s", stored_name, exc)
+
+
+def ensure_local_copy(username: str, stored_name: str) -> Optional[str]:
+    """Return local path, downloading from Supabase first if needed."""
+    fpath = os.path.join(user_storage_path(username), stored_name)
+    if os.path.isfile(fpath):
+        return fpath
+    if supabase_enabled():
+        try:
+            if _sb_download_file(_sb_key(username, stored_name), fpath):
+                return fpath
+        except Exception as exc:
+            log.warning("Supabase download failed for %s: %s", stored_name, exc)
+    return None
+
+
 def save_file(username: str, stored_name: str, data: bytes) -> str:
     fpath = os.path.join(user_storage_path(username), stored_name)
     with open(fpath, "wb") as f:
         f.write(data)
+    sync_file(username, stored_name)
     return fpath
 
 
 def read_file(username: str, stored_name: str) -> Optional[bytes]:
-    fpath = os.path.join(user_storage_path(username), stored_name)
-    if not os.path.exists(fpath):
+    fpath = ensure_local_copy(username, stored_name)
+    if not fpath:
         return None
     with open(fpath, "rb") as f:
         return f.read()
@@ -47,10 +198,16 @@ def read_file(username: str, stored_name: str) -> Optional[bytes]:
 
 def delete_file(username: str, stored_name: str) -> bool:
     fpath = os.path.join(user_storage_path(username), stored_name)
-    if os.path.exists(fpath):
+    existed = os.path.exists(fpath)
+    if existed:
         os.remove(fpath)
-        return True
-    return False
+    if supabase_enabled():
+        try:
+            _sb_delete(_sb_key(username, stored_name))
+            existed = True
+        except Exception as exc:
+            log.warning("Supabase delete failed for %s: %s", stored_name, exc)
+    return existed
 
 
 def user_storage_used_mb(username: str) -> float:

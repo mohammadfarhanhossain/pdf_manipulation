@@ -27,9 +27,11 @@ from app.auth import (
 from app.database import STORAGE_ROOT, get_conn, init_db
 from app.storage import (
     delete_file,
+    ensure_local_copy,
     fifo_cleanup,
     read_file,
     save_file,
+    sync_file,
     unique_stored_name,
     user_storage_path,
     user_storage_used_mb,
@@ -486,6 +488,7 @@ def merge(files: List[UploadFile] = File(...), username: str = Depends(require_u
         stored_out = unique_stored_name(username, files[0].filename or "merged.pdf", "merged")
         out_path = os.path.join(user_storage_path(username), stored_out)
         pdf_engine.merge_pdfs_path(paths, out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -576,6 +579,7 @@ def compress(file: UploadFile = File(...), level: str = Form("medium"), username
         stored_out = unique_stored_name(username, file.filename or "compressed.pdf", "compressed")
         out_path = os.path.join(user_storage_path(username), stored_out)
         pdf_engine.compress_pdf_path(in_path, out_path, level=level)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -641,6 +645,7 @@ def pdf_to_images(
         stored_out = unique_stored_name(username, fname, "images")
         out_path = os.path.join(user_storage_path(username), stored_out)
         os.replace(produced_path, out_path)
+        sync_file(username, stored_out)
         uid = get_user_id(username)
         conn.execute(
             "INSERT INTO file_jobs (owner_id, username, original_name, stored_name, file_path, action) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1037,8 +1042,8 @@ def _owned_stored_file(username: str, stored_name: str):
         conn.close()
     if not row:
         return None, None
-    fpath = os.path.join(user_storage_path(username), stored_name)
-    if not os.path.isfile(fpath):
+    fpath = ensure_local_copy(username, stored_name)
+    if not fpath:
         return None, None
     return fpath, row["original_name"]
 
@@ -1060,6 +1065,8 @@ def chat_upload(file: UploadFile = File(...), username: str = Depends(require_us
         index_path = dest + ".index.json"
         pdf_engine.save_chat_index(index_path, index)
         pdf_engine.cache_chat_index(index_path, index)
+        sync_file(username, stored_in)
+        sync_file(username, stored_in + ".index.json")
         _record_job(username, file.filename or stored_in, stored_in, "chat-upload")
         return {"doc_id": stored_in, "page_count": page_count, "chunk_count": chunk_count}
     except Exception as e:
@@ -1104,6 +1111,7 @@ def chat_pdf(
                     index, _, _ = pdf_engine.build_chat_index_from_pdf(pdf_path, is_path=True)
                     pdf_engine.save_chat_index(index_path, index)
                     pdf_engine.cache_chat_index(index_path, index)
+                    sync_file(username, one_id + ".index.json")
                 labeled_indexes.append((orig_name or one_id, index))
             if len(labeled_indexes) == 1:
                 result = pdf_engine.answer_with_index(labeled_indexes[0][1], question, history=history_list)
@@ -1224,6 +1232,7 @@ def _load_labeled_indexes(username: str, doc_ids):
             index, _, _ = pdf_engine.build_chat_index_from_pdf(pdf_path, is_path=True)
             pdf_engine.save_chat_index(index_path, index)
             pdf_engine.cache_chat_index(index_path, index)
+            sync_file(username, one_id + ".index.json")
         labeled.append((orig_name or one_id, index))
     return labeled
 
@@ -1274,11 +1283,11 @@ def create_chat_session(
     conn = get_conn()
     try:
         cur = conn.execute(
-            "INSERT INTO chat_sessions (username, title, doc_ids) VALUES (?, ?, ?)",
+            "INSERT INTO chat_sessions (username, title, doc_ids) VALUES (?, ?, ?) RETURNING id",
             (username, title[:120], _json.dumps(ids)),
         )
+        session_id = cur.fetchone()["id"]
         conn.commit()
-        session_id = cur.lastrowid
     finally:
         conn.close()
     return {"session_id": session_id, "doc_ids": ids, "title": title}

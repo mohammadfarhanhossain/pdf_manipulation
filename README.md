@@ -50,6 +50,20 @@ Do not expose the raw app port beyond your own network/VPN without TLS.
 volume (SQLite + local files) is enough — Neon/Postgres only becomes
 necessary for multi-instance deployments.
 
+**Cloud backends (optional, env-driven):**
+- **Postgres (Neon or Supabase DB):** set `DATABASE_URL=postgresql://…`
+  (Neon: use its pooled or direct connection string; Supabase: project
+  connection string). Tables are auto-created on startup (incl.
+  `chat_sessions`/`chat_messages`). Without it, local SQLite is used.
+- **Supabase Storage sync:** set `SUPABASE_URL=https://<project>.supabase.co`
+  and `SUPABASE_SERVICE_ROLE_KEY=…`. Every stored file is then also
+  persisted to the `pdfmanipulator` bucket (auto-created, private) under
+  `<username>/<stored_name>`, so files survive container restarts on
+  ephemeral hosts. Local disk remains the working copy for processing;
+  downloads and chat documents are fetched back from the bucket on demand.
+  Bucket/object operations are best-effort (failures are logged, requests
+  still succeed from the local copy).
+
 Deploy options from this repo:
 1. **Render (one-click):** render.com → New → Blueprint → select this
    repo → Apply. Uses `render.yaml` (Docker + persistent `/data` disk).
@@ -203,8 +217,11 @@ returns embedded text and notes where OCR was unavailable.
 | `PDFM_MAX_THUMBS` | `200` | Preview thumbnails per PDF (`0` = all pages). |
 | `PDFM_SESSION_TTL_DAYS` | `30` | Login session lifetime (`0` = never expires). |
 | `PDFM_EXTRA_ORIGINS` | — | Extra CORS origins, comma-separated (e.g. tunnel hostname). |
-| `PDFM_DB_PATH` | `<project>\pdfmanip.db` | SQLite database location. |
-| `PDFM_STORAGE_ROOT` | `<project>\storage` | Per-user file storage root. |
+| `PDFM_DB_PATH` | `<project>\pdfmanip.db` | SQLite database location (ignored when `DATABASE_URL` is set). |
+| `DATABASE_URL` | — | Postgres connection string (Neon/Supabase/local PG) → Postgres backend. |
+| `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | — | Enable Supabase Storage sync for stored files. |
+| `SUPABASE_STORAGE_BUCKET` | `pdfmanipulator` | Bucket name (auto-created on first use). |
+| `PDFM_STORAGE_ROOT` | `<project>\storage` | Per-user file storage root (local working copies). |
 | `TESSDATA_PREFIX` | — | Tesseract data dir (see OCR above). |
 | `GEMINI_API_KEY` | — | Enables Gemini answers for Chat-with-PDF (else local/offline). |
 | `PDFM_GEMINI_MODEL` | `gemini-2.0-flash` | Gemini model name. |

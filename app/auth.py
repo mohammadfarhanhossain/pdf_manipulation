@@ -50,11 +50,12 @@ def create_user(username: str, password: str) -> Optional[dict]:
         # First account on a fresh install becomes admin.
         count = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
         cur = conn.execute(
-            "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
+            "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?) RETURNING id",
             (username, get_password_hash(password), 1 if count == 0 else 0),
         )
+        new_id = cur.fetchone()["id"]
         conn.commit()
-        return {"id": cur.lastrowid, "username": username, "is_admin": count == 0}
+        return {"id": new_id, "username": username, "is_admin": count == 0}
     finally:
         conn.close()
 
