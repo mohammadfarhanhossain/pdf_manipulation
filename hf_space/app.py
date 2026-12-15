@@ -11,19 +11,24 @@ from pdf_engine import (
     compress_pdf,
     get_pdf_form_fields,
     make_passport_photo,
-    merge_pdfs,
+    merge_pdfs_path,
     ocr_pdf,
     ocr_pdf_to_searchable_pdf,
     office_to_pdf,
-    pdf_to_images,
+    pdf_to_images_path,
     resize_image,
     split_pdf,
     summarize_pdf,
 )
 
 
+def _path_of(file):
+    """Gradio file inputs may arrive as a path string or a {"path": ...} dict."""
+    return file["path"] if isinstance(file, dict) else file
+
+
 def _read(path):
-    with open(path, "rb") as f:
+    with open(_path_of(path), "rb") as f:
         return f.read()
 
 
@@ -57,9 +62,11 @@ def _warmup_gpu() -> str:
 def do_merge(files):
     if not files or len(files) < 2:
         raise gr.Error("Please select at least 2 PDF files.")
-    paths = [f["path"] if isinstance(f, dict) else f for f in files]
-    merged = merge_pdfs([_read(p) for p in paths])
-    return _write_temp(merged, ".pdf")
+    paths = [_path_of(f) for f in files]
+    fd, merged_path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    merge_pdfs_path(paths, merged_path)
+    return merged_path
 
 
 @_err
@@ -82,8 +89,10 @@ def do_split(file, mode, ranges):
 def do_pdf_to_images(file, fmt, dpi):
     if not file:
         raise gr.Error("Please upload a PDF.")
-    out, fname, _mt = pdf_to_images(_read(file), fmt=fmt, dpi=int(dpi))
-    return _write_temp(out, "." + fname.rsplit(".", 1)[-1])
+    produced_path, _fname, _mt = pdf_to_images_path(
+        _path_of(file), tempfile.mktemp(), fmt=fmt, dpi=int(dpi)
+    )
+    return produced_path
 
 
 @_err
@@ -125,7 +134,7 @@ def do_chat(file, question):
 def do_office_to_pdf(file):
     if not file:
         raise gr.Error("Please upload a PPTX/DOCX/XLSX file.")
-    name = os.path.basename(file)
+    name = os.path.basename(_path_of(file))
     out = office_to_pdf(_read(file), name)
     return _write_temp(out, ".pdf")
 

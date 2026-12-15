@@ -71,14 +71,31 @@ def parse_page_ranges(range_str: str, total_pages: int) -> List[int]:
     return indices
 
 
-def get_pdf_info(pdf_bytes: bytes, max_thumbs: int = 200) -> dict:
+def _open_source(source):
+    """Open a PDF from bytes or a filesystem path (path = mmap, low RAM)."""
+    if isinstance(source, (str, os.PathLike)):
+        return fitz.open(str(source))
+    return fitz.open(stream=source, filetype="pdf")
+
+
+def _save_doc(doc, out_path=None, **save_kwargs):
+    """Save doc to out_path (returns path) or to bytes (returns bytes)."""
+    if out_path:
+        doc.save(out_path, **save_kwargs)
+        return str(out_path)
+    buf = io.BytesIO()
+    doc.save(buf, **save_kwargs)
+    return buf.getvalue()
+
+
+def get_pdf_info(source, max_thumbs: int = 200) -> dict:
     """Return page count, metadata, and base64 PNG thumbnails for UI preview.
 
     max_thumbs <= 0 means thumbnails for every page.
     """
     import base64
 
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     if doc.needs_pass:
         doc.close()
         raise ValueError("This PDF is password-protected. Use the Unlock tool first.")
@@ -111,10 +128,11 @@ def merge_pdfs_path(paths: List[str], out_path: str) -> str:
 
 
 def split_pdf(
-    pdf_bytes: bytes,
+    source,
     mode: str = "all",
     ranges: str = "",
     every_n: int = 1,
+    out_path=None,
 ) -> Tuple[bytes, str, str]:
     """Split PDF.
 
@@ -123,7 +141,7 @@ def split_pdf(
     mode='every_n': split into chunks of N pages in a ZIP.
     Returns (bytes, filename, media_type).
     """
-    src = fitz.open(stream=pdf_bytes, filetype="pdf")
+    src = _open_source(source)
     total = len(src)
 
     if mode == "ranges":
@@ -131,14 +149,13 @@ def split_pdf(
         out = fitz.open()
         for idx in indices:
             out.insert_pdf(src, from_page=idx, to_page=idx)
-        buf = io.BytesIO()
-        out.save(buf, garbage=3, deflate=True)
+        saved = _save_doc(out, out_path, garbage=3, deflate=True)
         out.close()
         src.close()
-        return buf.getvalue(), "split_pages.pdf", "application/pdf"
+        return saved, "split_pages.pdf", "application/pdf"
 
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    zip_target = out_path or io.BytesIO()
+    with zipfile.ZipFile(zip_target, "w", zipfile.ZIP_DEFLATED) as zf:
         if mode == "every_n":
             n = max(1, every_n)
             for i in range(0, total, n):
@@ -155,12 +172,12 @@ def split_pdf(
                 out.close()
 
     src.close()
-    return zip_buf.getvalue(), "split_pdfs.zip", "application/zip"
+    return (str(out_path) if out_path else zip_target.getvalue()), "split_pdfs.zip", "application/zip"
 
 
-def organize_pdf(pdf_bytes: bytes, page_order: List[int]) -> bytes:
+def organize_pdf(source, page_order: List[int], out_path=None):
     """Reorder, duplicate, or delete pages using 1-based page_order."""
-    src = fitz.open(stream=pdf_bytes, filetype="pdf")
+    src = _open_source(source)
     total = len(src)
     out = fitz.open()
     for p in page_order:
@@ -170,11 +187,10 @@ def organize_pdf(pdf_bytes: bytes, page_order: List[int]) -> bytes:
         out.close()
         src.close()
         raise ValueError("None of the requested pages exist in this PDF.")
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(out, out_path, garbage=3, deflate=True)
     out.close()
     src.close()
-    return buf.getvalue()
+    return saved
 
 
 def _recompress_images(doc, level: str) -> None:
@@ -201,36 +217,30 @@ def _recompress_images(doc, level: str) -> None:
                 continue
 
 
-def compress_pdf(pdf_bytes: bytes, level: str = "medium") -> bytes:
+def compress_pdf(source, level: str = "medium", out_path=None):
     """Compress PDF with 'low', 'medium', or 'extreme' compression."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     _recompress_images(doc, level)
-    buf = io.BytesIO()
-    doc.save(buf, garbage=4, deflate=True, clean=True)
+    saved = _save_doc(doc, out_path, garbage=4, deflate=True, clean=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 def compress_pdf_path(in_path: str, out_path: str, level: str = "medium") -> str:
     """Compress a PDF on disk into out_path (low RAM for huge files)."""
-    doc = fitz.open(in_path)
-    _recompress_images(doc, level)
-    doc.save(out_path, garbage=4, deflate=True, clean=True)
-    doc.close()
-    return out_path
+    return compress_pdf(in_path, level=level, out_path=out_path)
 
 
-def rotate_pdf(pdf_bytes: bytes, angle: int = 90, pages: str = "") -> bytes:
+def rotate_pdf(source, angle: int = 90, pages: str = "", out_path=None):
     """Rotate all or specified pages by 90, 180, or 270 degrees."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     indices = parse_page_ranges(pages, len(doc))
     for idx in indices:
         page = doc[idx]
         page.set_rotation((page.rotation + angle) % 360)
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 def pdf_to_images_path(in_path: str, out_base: str, fmt: str = "jpg", dpi: int = 150) -> Tuple[str, str, str]:
@@ -263,13 +273,16 @@ def pdf_to_images_path(in_path: str, out_base: str, fmt: str = "jpg", dpi: int =
 
 
 def images_to_pdf(
-    images_bytes: List[bytes], page_size: str = "fit", orientation: str = "portrait"
-) -> bytes:
-    """Convert multiple images into a single PDF."""
+    images, page_size: str = "fit", orientation: str = "portrait", out_path=None
+):
+    """Convert multiple images (bytes or disk paths) into a single PDF."""
     out = fitz.open()
-    for idx, b in enumerate(images_bytes, start=1):
+    for idx, b in enumerate(images, start=1):
         try:
-            img = Image.open(io.BytesIO(b))
+            if isinstance(b, (str, os.PathLike)):
+                img = Image.open(str(b))
+            else:
+                img = Image.open(io.BytesIO(b))
             img.load()
             img = ImageOps.exif_transpose(img)  # honor phone-camera orientation
             img = _to_rgb(img)
@@ -295,25 +308,27 @@ def images_to_pdf(
         rect = fitz.Rect(0, 0, pw, ph)
         page.insert_image(rect, stream=img_bytes, keep_proportion=True)
 
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(out, out_path, garbage=3, deflate=True)
     out.close()
-    return buf.getvalue()
+    return saved
 
 
 def resize_image(
-    image_bytes: bytes,
+    source,
     width: int = 0,
     height: int = 0,
     fmt: str = "jpg",
     quality: int = 85,
+    out_path=None,
 ) -> Tuple[bytes, str, str]:
     """Resize an image (preserve aspect ratio if only one dimension given).
 
-    fmt: 'jpg' | 'png' | 'webp'. Returns (bytes, filename, media_type).
+    fmt: 'jpg' | 'png' | 'webp'. Source may be bytes or a disk path.
+    Returns (bytes-or-out_path, filename, media_type); with out_path the
+    resized image is written straight there.
     """
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -331,19 +346,34 @@ def resize_image(
         img = img.resize(new_size, Image.Resampling.LANCZOS)
 
     fmt = fmt.lower()
-    buf = io.BytesIO()
     if fmt in ("jpg", "jpeg"):
-        _to_rgb(img).save(buf, format="JPEG", quality=max(1, min(100, quality)), optimize=True)
-        return buf.getvalue(), "resized.jpg", "image/jpeg"
-    if fmt == "webp":
-        img.save(buf, format="WEBP", quality=max(1, min(100, quality)))
-        return buf.getvalue(), "resized.webp", "image/webp"
-    img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue(), "resized.png", "image/png"
+        fname, mtype = "resized.jpg", "image/jpeg"
+
+        def _save(dest):
+            _to_rgb(img).save(dest, format="JPEG", quality=max(1, min(100, quality)), optimize=True)
+
+    elif fmt == "webp":
+        fname, mtype = "resized.webp", "image/webp"
+
+        def _save(dest):
+            img.save(dest, format="WEBP", quality=max(1, min(100, quality)))
+
+    else:
+        fname, mtype = "resized.png", "image/png"
+
+        def _save(dest):
+            img.save(dest, format="PNG", optimize=True)
+
+    if out_path:
+        _save(str(out_path))
+        return str(out_path), fname, mtype
+    buf = io.BytesIO()
+    _save(buf)
+    return buf.getvalue(), fname, mtype
 
 
 def make_passport_photo(
-    image_bytes: bytes, copies: int = 8, out_type: str = "sheet-pdf"
+    source, copies: int = 8, out_type: str = "sheet-pdf", out_path=None
 ) -> Tuple[bytes, str, str]:
     """Crop a portrait passport photo (35×45 mm @300dpi) with face-aware crop.
 
@@ -352,7 +382,7 @@ def make_passport_photo(
     Background is left as-is (use Remove Background first if needed).
     """
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -395,6 +425,9 @@ def make_passport_photo(
     photo = crop.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
     if out_type == "single-jpg":
+        if out_path:
+            photo.save(str(out_path), format="JPEG", quality=92)
+            return str(out_path), "passport_photo.jpg", "image/jpeg"
         buf = io.BytesIO()
         photo.save(buf, format="JPEG", quality=92)
         return buf.getvalue(), "passport_photo.jpg", "image/jpeg"
@@ -427,13 +460,12 @@ def make_passport_photo(
             page.insert_image(fitz.Rect(x0, y0, x0 + cell_w, y0 + cell_h),
                               stream=photo_bytes, keep_proportion=True)
             placed += 1
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(out, out_path, garbage=3, deflate=True)
     out.close()
-    return buf.getvalue(), "passport_photos_4x6.pdf", "application/pdf"
+    return saved, "passport_photos_4x6.pdf", "application/pdf"
 
 
-def fill_pdf_form(pdf_bytes: bytes, values) -> bytes:
+def fill_pdf_form(source, values, out_path=None):
     """Fill AcroForm fields from a {field_name: value} dict and return PDF bytes.
 
     Checkbox/radio boolean True fills; text/combobox values are strings.
@@ -441,11 +473,11 @@ def fill_pdf_form(pdf_bytes: bytes, values) -> bytes:
     """
     if not isinstance(values, dict) or not values:
         raise ValueError('Please provide form values as JSON, e.g. {"name": "Rahim"}.')
-    return _fill_pdf_form_impl(pdf_bytes, values)
+    return _fill_pdf_form_impl(source, values, out_path=out_path)
 
 
-def _fill_pdf_form_impl(pdf_bytes: bytes, values) -> bytes:
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+def _fill_pdf_form_impl(source, values, out_path=None):
+    doc = _open_source(source)
     filled = 0
     found = set()
     for page in doc:
@@ -464,15 +496,14 @@ def _fill_pdf_form_impl(pdf_bytes: bytes, values) -> bytes:
             "None of the provided field names exist in this PDF form. "
             "Use the Get Form Fields tool to list them."
         )
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
-def get_pdf_form_fields(pdf_bytes: bytes) -> dict:
+def get_pdf_form_fields(source) -> dict:
     """List AcroForm fields: [{name, type, value, options}]."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     if doc.needs_pass:
         doc.close()
         raise ValueError("This PDF is password-protected. Use the Unlock tool first.")
@@ -500,7 +531,7 @@ def get_pdf_form_fields(pdf_bytes: bytes) -> dict:
     return {"fields": fields}
 
 
-def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
+def remove_background(source, out_path=None) -> Tuple[bytes, str, str]:
     """Remove image background with rembg (u2net). Returns PNG with alpha.
 
     The model (~170 MB) downloads on first use to the rembg cache dir.
@@ -513,7 +544,7 @@ def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
             "Background removal is unavailable on the server (rembg package not installed)."
         ) from exc
     try:
-        img = Image.open(io.BytesIO(image_bytes))
+        img = Image.open(str(source)) if isinstance(source, (str, os.PathLike)) else Image.open(io.BytesIO(source))
         img.load()
     except Exception as exc:
         raise ValueError(f"Could not read the image file. Error: {exc}") from exc
@@ -535,19 +566,23 @@ def remove_background(image_bytes: bytes) -> Tuple[bytes, str, str]:
         raise ValueError(
             f"Background removal failed (model may still be downloading). Error: {exc}"
         ) from exc
+    if out_path:
+        out.save(str(out_path), format="PNG")
+        return str(out_path), "no_background.png", "image/png"
     buf = io.BytesIO()
     out.save(buf, format="PNG")
     return buf.getvalue(), "no_background.png", "image/png"
 
 
 def sign_pdf_cert(
-    pdf_bytes: bytes,
+    source,
     p12_bytes: bytes,
     password: str,
     reason: str = "",
     location: str = "",
     signer_name: str = "",
-) -> bytes:
+    out_path=None,
+):
     """Cryptographically sign a PDF with a PKCS#12 certificate (pyHanko)."""
     try:
         from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
@@ -587,7 +622,7 @@ def sign_pdf_cert(
             except OSError:
                 pass
 
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     if doc.needs_pass:
         doc.close()
         raise ValueError("This PDF is password-protected. Use the Unlock tool first.")
@@ -601,8 +636,17 @@ def sign_pdf_cert(
         location=location or None,
         name=signer_name or None,
     )
+    in_fh = open(str(source), "rb") if isinstance(source, (str, os.PathLike)) else io.BytesIO(source)
     try:
-        writer = IncrementalPdfFileWriter(io.BytesIO(pdf_bytes))
+        writer = IncrementalPdfFileWriter(in_fh)
+        if out_path:
+            with open(str(out_path), "wb") as out:
+                sign_pdf(
+                    writer, meta, signer,
+                    new_field_spec=SigFieldSpec(sig_field_name="Signature1", on_page=0, box=box),
+                    output=out,
+                )
+            return str(out_path)
         out = io.BytesIO()
         sign_pdf(
             writer, meta, signer,
@@ -613,37 +657,54 @@ def sign_pdf_cert(
     except Exception as exc:
         log.exception("digital signing failed")
         raise ValueError(f"Digital signing failed: {exc}") from exc
+    finally:
+        in_fh.close()
 
 
-def pdf_to_word(pdf_bytes: bytes) -> bytes:
+def pdf_to_word(source, out_path=None):
     """Convert PDF to DOCX using pdf2docx.
 
+    Accepts bytes or a disk path. With out_path the DOCX is written straight
+    there and the path returned; otherwise DOCX bytes are returned.
     Manages its own temporary directory so callers never leak temp files.
     """
     import tempfile
 
     from pdf2docx import Converter
 
+    is_path = isinstance(source, (str, os.PathLike))
     with tempfile.TemporaryDirectory() as temp_dir:
-        in_path = os.path.join(temp_dir, "input.pdf")
-        out_path = os.path.join(temp_dir, "output.docx")
-        with open(in_path, "wb") as f:
-            f.write(pdf_bytes)
+        if is_path:
+            in_path = str(source)
+        else:
+            in_path = os.path.join(temp_dir, "input.pdf")
+            with open(in_path, "wb") as f:
+                f.write(source)
+        dest = str(out_path) if out_path else os.path.join(temp_dir, "output.docx")
         cv = Converter(in_path)
-        cv.convert(out_path)
-        cv.close()
-        with open(out_path, "rb") as f:
+        try:
+            cv.convert(dest)
+        finally:
+            cv.close()
+        if out_path:
+            return str(out_path)
+        with open(dest, "rb") as f:
             return f.read()
 
 
-def pdf_to_excel(pdf_bytes: bytes) -> bytes:
-    """Extract tables (or text lines) from PDF into an XLSX workbook."""
+def pdf_to_excel(source, out_path=None):
+    """Extract tables (or text lines) from PDF into an XLSX workbook.
+
+    Accepts bytes or a disk path; with out_path the workbook is written
+    there and the path returned, otherwise XLSX bytes are returned.
+    """
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Extracted Data"
     row_idx = 1
 
-    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+    pdf_ctx = pdfplumber.open(str(source)) if isinstance(source, (str, os.PathLike)) else pdfplumber.open(io.BytesIO(source))
+    with pdf_ctx as pdf:
         for page_num, page in enumerate(pdf.pages, start=1):
             tables = page.extract_tables()
             if tables:
@@ -658,14 +719,17 @@ def pdf_to_excel(pdf_bytes: bytes) -> bytes:
                 for line in text.splitlines():
                     ws.append([line])
 
+    if out_path:
+        wb.save(str(out_path))
+        return str(out_path)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
-def pdf_to_text(pdf_bytes: bytes, as_html: bool = False) -> Tuple[bytes, str, str]:
-    """Extract text or HTML from PDF."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+def pdf_to_text(source, as_html: bool = False, out_path=None) -> Tuple[bytes, str, str]:
+    """Extract text or HTML from PDF (bytes or disk path input)."""
+    doc = _open_source(source)
     parts = []
     for i, page in enumerate(doc):
         if as_html:
@@ -674,17 +738,30 @@ def pdf_to_text(pdf_bytes: bytes, as_html: bool = False) -> Tuple[bytes, str, st
             parts.append(f"--- Page {i+1} ---\n{page.get_text('text')}")
     doc.close()
     content = "\n\n".join(parts).encode("utf-8")
-    if as_html:
-        return content, "extracted.html", "text/html"
-    return content, "extracted.txt", "text/plain"
+    fname, mtype = ("extracted.html", "text/html") if as_html else ("extracted.txt", "text/plain")
+    if out_path:
+        with open(str(out_path), "wb") as f:
+            f.write(content)
+        return str(out_path), fname, mtype
+    return content, fname, mtype
 
 
-def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
-    """Convert .txt or .docx (or legacy .doc via LibreOffice) to PDF."""
+def text_or_docx_to_pdf(source, filename: str, out_path=None):
+    """Convert .txt or .docx (or legacy .doc via LibreOffice) to PDF.
+
+    Source may be bytes or a disk path; with out_path the PDF is written
+    straight there and the path returned, otherwise PDF bytes are returned.
+    """
     lines: list = []
     lower_name = filename.lower()
     ole_magic = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-    is_legacy_doc = lower_name.endswith(".doc") or file_bytes[:8] == ole_magic
+    is_path = isinstance(source, (str, os.PathLike))
+    if is_path:
+        with open(str(source), "rb") as _f:
+            header = _f.read(8)
+    else:
+        header = bytes(source)[:8]
+    is_legacy_doc = lower_name.endswith(".doc") or header == ole_magic
 
     # Full-fidelity path for Word files when LibreOffice is available
     # (preserves images, styles, tables). Falls back to the basic renderer.
@@ -692,9 +769,9 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         if _find_soffice():
             office_name = filename
             if not lower_name.endswith((".docx", ".doc")):
-                office_name = "input.docx" if file_bytes[:2] == b"PK" else "input.doc"
+                office_name = "input.docx" if header[:2] == b"PK" else "input.doc"
             try:
-                return office_to_pdf(file_bytes, office_name)
+                return office_to_pdf(source, office_name, out_path=out_path)
             except Exception as exc:
                 log.warning("LibreOffice Word conversion failed, using basic renderer: %s", exc)
         if is_legacy_doc:
@@ -707,7 +784,7 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         from docx.table import Table as DocxTable
         from docx.text.paragraph import Paragraph as DocxParagraph
 
-        doc = Document(io.BytesIO(file_bytes))
+        doc = Document(str(source)) if is_path else Document(io.BytesIO(source))
         blip_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
         embed_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 
@@ -749,15 +826,23 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         if _find_soffice():
             try:
                 _doc = Document()
-                _lines = file_bytes.decode("utf-8", errors="replace").splitlines() or [""]
+                if is_path:
+                    with open(str(source), encoding="utf-8", errors="replace") as _f:
+                        _lines = _f.read().splitlines() or [""]
+                else:
+                    _lines = source.decode("utf-8", errors="replace").splitlines() or [""]
                 for _line in _lines:
                     _doc.add_paragraph(_line)
                 _buf = io.BytesIO()
                 _doc.save(_buf)
-                return office_to_pdf(_buf.getvalue(), "input.docx")
+                return office_to_pdf(_buf.getvalue(), "input.docx", out_path=out_path)
             except Exception as exc:
                 log.warning("txt via LibreOffice failed, using basic renderer: %s", exc)
-        lines = file_bytes.decode("utf-8", errors="replace").splitlines()
+        if is_path:
+            with open(str(source), encoding="utf-8", errors="replace") as _f:
+                lines = _f.read().splitlines()
+        else:
+            lines = source.decode("utf-8", errors="replace").splitlines()
 
     # Use a Unicode font when available (Nirmala UI on Windows covers
     # Bengali/Devanagari etc.); the built-in Helvetica (WinAnsi) destroys
@@ -781,8 +866,12 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
         except Exception as exc:
             log.warning("Could not register %s (%s); trying next font.", font_path, exc)
 
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
+    if out_path:
+        buf = None
+        c = canvas.Canvas(str(out_path), pagesize=A4)
+    else:
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
     font_size = 11
     max_width = width - 100  # 50pt margins each side
@@ -842,18 +931,21 @@ def text_or_docx_to_pdf(file_bytes: bytes, filename: str) -> bytes:
             c.drawString(50, y, wrapped)
             y -= 16
     c.save()
+    if out_path:
+        return str(out_path)
     return buf.getvalue()
 
 
 def watermark_pdf(
-    pdf_bytes: bytes,
+    source,
     text: str = "CONFIDENTIAL",
     opacity: float = 0.25,
     font_size: int = 48,
     angle: int = 0,
-) -> bytes:
+    out_path=None,
+):
     """Add a text watermark to every page of a PDF."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     for page in doc:
         rect = page.rect
         cx, cy = rect.width / 2, rect.height / 2
@@ -869,20 +961,20 @@ def watermark_pdf(
             fill_opacity=max(0.05, min(1.0, opacity)),
             rotate=angle if angle in (0, 90, 180, 270) else 0,
         )
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 def add_page_numbers(
-    pdf_bytes: bytes,
+    source,
     position: str = "bottom-center",
     start_num: int = 1,
     fmt: str = "{n} / {total}",
-) -> bytes:
+    out_path=None,
+):
     """Add page numbers to every page."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     total = len(doc)
     for i, page in enumerate(doc):
         rect = page.rect
@@ -907,27 +999,30 @@ def add_page_numbers(
             fontsize=10,
             color=(0.2, 0.2, 0.2),
         )
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
-def protect_pdf(pdf_bytes: bytes, password: str) -> bytes:
+def protect_pdf(source, password: str, out_path=None):
     """Encrypt PDF with AES-256 password."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
+    reader = PdfReader(str(source)) if isinstance(source, (str, os.PathLike)) else PdfReader(io.BytesIO(source))
     writer = PdfWriter()
     for page in reader.pages:
         writer.add_page(page)
     writer.encrypt(password, algorithm="AES-256")
+    if out_path:
+        with open(str(out_path), "wb") as f:
+            writer.write(f)
+        return str(out_path)
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
 
 
-def unlock_pdf(pdf_bytes: bytes, password: str) -> bytes:
+def unlock_pdf(source, password: str, out_path=None):
     """Remove password from an encrypted PDF."""
-    reader = PdfReader(io.BytesIO(pdf_bytes))
+    reader = PdfReader(str(source)) if isinstance(source, (str, os.PathLike)) else PdfReader(io.BytesIO(source))
     if reader.is_encrypted:
         res = reader.decrypt(password)
         if res == 0:
@@ -935,27 +1030,30 @@ def unlock_pdf(pdf_bytes: bytes, password: str) -> bytes:
     writer = PdfWriter()
     for page in reader.pages:
         writer.add_page(page)
+    if out_path:
+        with open(str(out_path), "wb") as f:
+            writer.write(f)
+        return str(out_path)
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
 
 
-def repair_pdf(pdf_bytes: bytes) -> bytes:
+def repair_pdf(source, out_path=None):
     """Attempt to repair/rebuild a damaged PDF."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    buf = io.BytesIO()
-    doc.save(buf, garbage=4, deflate=True, clean=True)
+    doc = _open_source(source)
+    saved = _save_doc(doc, out_path, garbage=4, deflate=True, clean=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
-def extract_images(pdf_bytes: bytes) -> bytes:
+def extract_images(source, out_path=None):
     """Extract all embedded images from a PDF into a ZIP archive."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    zip_buf = io.BytesIO()
+    doc = _open_source(source)
+    zip_target = out_path or io.BytesIO()
     seen = set()
     count = 0
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(zip_target, "w", zipfile.ZIP_DEFLATED) as zf:
         for page_idx, page in enumerate(doc):
             for img_info in page.get_images(full=True):
                 xref = img_info[0]
@@ -969,14 +1067,14 @@ def extract_images(pdf_bytes: bytes) -> bytes:
     doc.close()
     if count == 0:
         raise ValueError("No embedded images found in this PDF.")
-    return zip_buf.getvalue()
+    return str(out_path) if out_path else zip_target.getvalue()
 
 
 def crop_pdf(
-    pdf_bytes: bytes, top: float = 0, right: float = 0, bottom: float = 0, left: float = 0
-) -> bytes:
+    source, top: float = 0, right: float = 0, bottom: float = 0, left: float = 0, out_path=None
+):
     """Crop margins (in points) from all pages."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     for page in doc:
         r = page.rect
         new_rect = fitz.Rect(
@@ -986,10 +1084,9 @@ def crop_pdf(
             max(r.y0 + top + 10, r.y1 - bottom),
         )
         page.set_cropbox(new_rect)
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 def _find_tesseract_cmd() -> Optional[str]:
@@ -1032,9 +1129,9 @@ def _ensure_user_tessdata_for_ben(lang: str) -> None:
         os.environ["TESSDATA_PREFIX"] = os.path.join(base, "tessdata")
 
 
-def ocr_pdf(pdf_bytes: bytes, lang: str = "eng") -> Tuple[bytes, str, str]:
+def ocr_pdf(source, lang: str = "eng", out_path=None) -> Tuple[bytes, str, str]:
     """Extract text from scanned PDF using pytesseract if available, else PyMuPDF text."""
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     parts = []
     tesseract_cmd = _find_tesseract_cmd()
     try:
@@ -1063,17 +1160,22 @@ def ocr_pdf(pdf_bytes: bytes, lang: str = "eng") -> Tuple[bytes, str, str]:
             text = "[No embedded text on this page and OCR is unavailable (install pytesseract and the tesseract binary).]"
         parts.append(f"--- Page {i+1} ---\n{text}")
     doc.close()
-    return "\n\n".join(parts).encode("utf-8"), "ocr_extracted.txt", "text/plain"
+    content = "\n\n".join(parts).encode("utf-8")
+    if out_path:
+        with open(str(out_path), "wb") as f:
+            f.write(content)
+        return str(out_path), "ocr_extracted.txt", "text/plain"
+    return content, "ocr_extracted.txt", "text/plain"
 
 
-def ocr_pdf_to_searchable_pdf(pdf_bytes: bytes, lang: str = "eng") -> bytes:
+def ocr_pdf_to_searchable_pdf(source, lang: str = "eng", out_path=None):
     """OCR scanned pages and add an invisible text layer (searchable PDF).
 
     Pages that already have embedded text are kept unchanged. The original
     page appearance is preserved; recognized words are inserted invisibly
     (render_mode=3) at their detected positions.
     """
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     if doc.needs_pass:
         doc.close()
         raise ValueError("This PDF is password-protected. Use the Unlock tool first.")
@@ -1151,19 +1253,18 @@ def ocr_pdf_to_searchable_pdf(pdf_bytes: bytes, lang: str = "eng") -> bytes:
                 except Exception as exc:
                     log.warning("searchable-ocr: word insert skipped: %s", exc)
 
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
-def summarize_pdf(pdf_bytes: bytes, max_sentences: int = 5) -> Tuple[bytes, str, str]:
+def summarize_pdf(source, max_sentences: int = 5) -> Tuple[bytes, str, str]:
     """Summary: LLM (local/Gemini) when configured, else offline extractive.
 
     Extractive mode ranks sentences by word frequency (EN/BN) and works
     fully offline. Returns (txt_bytes, filename, media_type).
     """
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     page_count = len(doc)
     full_text = "\n".join(page.get_text("text") for page in doc)
     doc.close()
@@ -1704,9 +1805,9 @@ def build_chat_index_from_pdf(source, is_path: bool = False):
     return build_chat_index(chunks), page_count, len(chunks)
 
 
-def answer_pdf_question(pdf_bytes: bytes, question: str, history=None, top_k: int = 5) -> dict:
-    """Stateless RAG over PDF bytes (builds a throwaway index per call)."""
-    index, _, _ = build_chat_index_from_pdf(pdf_bytes, is_path=False)
+def answer_pdf_question(source, question: str, history=None, top_k: int = 5, is_path: bool = False) -> dict:
+    """Stateless RAG over a PDF (bytes or path; builds a throwaway index per call)."""
+    index, _, _ = build_chat_index_from_pdf(source, is_path=is_path)
     return answer_with_index(index, question, history=history, top_k=top_k)
 
 
@@ -1760,14 +1861,15 @@ def load_chat_index(index_path: str) -> dict:
 
 
 def sign_pdf(
-    pdf_bytes: bytes,
+    source,
     sig_data_url: str,
     page_num: int = 1,
     pages: str = "",
     x_pct: float = 70.0,
     y_pct: float = 80.0,
     width_pct: float = 20.0,
-) -> bytes:
+    out_path=None,
+):
     """Stamp a drawn/uploaded PNG signature onto a PDF page."""
     import base64
 
@@ -1775,7 +1877,7 @@ def sign_pdf(
         sig_data_url = sig_data_url.split(",", 1)[1]
     sig_bytes = base64.b64decode(sig_data_url)
 
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     indices = parse_page_ranges(pages, len(doc)) if pages.strip() else [max(0, min(len(doc) - 1, page_num - 1))]
     for idx in indices:
         page = doc[idx]
@@ -1787,18 +1889,21 @@ def sign_pdf(
         rect = fitz.Rect(x0, y0, x0 + w, y0 + h)
         page.insert_image(rect, stream=sig_bytes, keep_proportion=True)
 
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
-def compare_pdfs(pdf1_bytes: bytes, pdf2_bytes: bytes) -> bytes:
-    """Compare two PDFs line-by-line and return an HTML diff report."""
+def compare_pdfs(source1, source2, out_path=None):
+    """Compare two PDFs line-by-line and return an HTML diff report.
+
+    Inputs may be bytes or disk paths; with out_path the report is written
+    there and the path returned, otherwise HTML bytes are returned.
+    """
     import difflib
 
-    d1 = fitz.open(stream=pdf1_bytes, filetype="pdf")
-    d2 = fitz.open(stream=pdf2_bytes, filetype="pdf")
+    d1 = _open_source(source1)
+    d2 = _open_source(source2)
     t1 = [f"[Page {i+1}] {line}" for i, p in enumerate(d1) for line in p.get_text("text").splitlines()]
     t2 = [f"[Page {i+1}] {line}" for i, p in enumerate(d2) for line in p.get_text("text").splitlines()]
     d1.close()
@@ -1807,40 +1912,45 @@ def compare_pdfs(pdf1_bytes: bytes, pdf2_bytes: bytes) -> bytes:
     html_diff = difflib.HtmlDiff(wrapcolumn=90).make_file(
         t1, t2, fromdesc="PDF 1 (Original)", todesc="PDF 2 (Modified)"
     )
-    return html_diff.encode("utf-8")
+    encoded = html_diff.encode("utf-8")
+    if out_path:
+        with open(str(out_path), "wb") as f:
+            f.write(encoded)
+        return str(out_path)
+    return encoded
 
 
-def redact_pdf(pdf_bytes: bytes, terms: str) -> bytes:
+def redact_pdf(source, terms: str, out_path=None):
     """Permanently redact (black out) comma-separated text terms across all pages."""
     keywords = [t.strip() for t in terms.split(",") if t.strip()]
     if not keywords:
         raise ValueError("Please provide at least one text/term to redact.")
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     for page in doc:
         for kw in keywords:
             for rect in page.search_for(kw):
                 page.add_redact_annot(rect, fill=(0, 0, 0))
         page.apply_redactions()
-    buf = io.BytesIO()
-    doc.save(buf, garbage=4, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=4, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 def add_text_overlay(
-    pdf_bytes: bytes,
+    source,
     text: str = "OVERLAY",
     x: float = 100,
     y: float = 100,
     font_size: int = 12,
     font_color: Tuple[float, float, float] = (0, 0, 0),
     pages: str = "",
-) -> bytes:
+    out_path=None,
+):
     """Add a text overlay to specified (or all) pages of a PDF.
 
     pages: comma-separated 1-based page numbers/ranges (e.g. '1-3, 5'). Empty = all pages.
     """
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    doc = _open_source(source)
     indices = parse_page_ranges(pages, len(doc)) if pages.strip() else list(range(len(doc)))
     for idx in indices:
         page = doc[idx]
@@ -1851,10 +1961,9 @@ def add_text_overlay(
             fontsize=font_size,
             color=font_color,
         )
-    buf = io.BytesIO()
-    doc.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(doc, out_path, garbage=3, deflate=True)
     doc.close()
-    return buf.getvalue()
+    return saved
 
 
 OFFICE_EXTS = {".pptx", ".xlsx", ".docx", ".doc", ".odp", ".ods", ".odt"}
@@ -1893,16 +2002,21 @@ def _kill_process_tree(pid: int) -> None:
             pass
 
 
-def _soffice_convert(file_bytes: bytes, ext: str, soffice: str) -> bytes:
+def _soffice_convert(source, ext: str, soffice: str, out_path=None):
     """Convert via headless LibreOffice with an isolated profile. Raises on failure."""
     import subprocess
     import tempfile
 
     timeout = int(os.environ.get("PDFM_OFFICE_TIMEOUT", "180"))
     with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, "input" + ext)
-        with open(src, "wb") as f:
-            f.write(file_bytes)
+        if isinstance(source, (str, os.PathLike)):
+            src = str(source)
+            stem = os.path.splitext(os.path.basename(src))[0] or "input"
+        else:
+            src = os.path.join(tmp, "input" + ext)
+            with open(src, "wb") as f:
+                f.write(source)
+            stem = "input"
         profile = os.path.join(tmp, "profile")
         profile_url = "file:///" + profile.replace("\\", "/").replace(" ", "%20")
         log_path = os.path.join(tmp, "soffice.log")
@@ -1927,13 +2041,16 @@ def _soffice_convert(file_bytes: bytes, ext: str, soffice: str) -> bytes:
                 except Exception:
                     pass
                 log.warning("LibreOffice conversion timed out after %ss", timeout)
-        pdf_path = os.path.join(tmp, "input.pdf")
+        pdf_path = os.path.join(tmp, stem + ".pdf")
         if os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 0:
             try:
-                check = fitz.open(stream=open(pdf_path, "rb").read(), filetype="pdf")
+                check = fitz.open(pdf_path)
                 pages = len(check)
                 check.close()
                 if pages > 0:
+                    if out_path:
+                        shutil.copyfile(pdf_path, str(out_path))
+                        return str(out_path)
                     with open(pdf_path, "rb") as f:
                         return f.read()
             except Exception as exc:
@@ -1946,7 +2063,7 @@ def _soffice_convert(file_bytes: bytes, ext: str, soffice: str) -> bytes:
         raise RuntimeError(f"LibreOffice conversion failed. Log: {tail.strip()}")
 
 
-def _pptx_to_pdf_fallback(pptx_bytes: bytes) -> bytes:
+def _pptx_to_pdf_fallback(source, out_path=None):
     """Best-effort PPTX rendering (text, filled shapes, pictures, tables).
 
     Used only when LibreOffice is unavailable/fails. Layout is approximate.
@@ -1954,7 +2071,7 @@ def _pptx_to_pdf_fallback(pptx_bytes: bytes) -> bytes:
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
 
-    prs = Presentation(io.BytesIO(pptx_bytes))
+    prs = Presentation(str(source)) if isinstance(source, (str, os.PathLike)) else Presentation(io.BytesIO(source))
     emu = 12700  # EMU per point
     out = fitz.open()
     bn_fontfile = None
@@ -2039,18 +2156,18 @@ def _pptx_to_pdf_fallback(pptx_bytes: bytes) -> bytes:
                 log.warning("pptx fallback: shape skipped: %s", exc)
     if len(out) == 0:
         raise ValueError("No slides could be rendered from this PPTX file.")
-    buf = io.BytesIO()
-    out.save(buf, garbage=3, deflate=True)
+    saved = _save_doc(out, out_path, garbage=3, deflate=True)
     out.close()
-    return buf.getvalue()
+    return saved
 
 
-def office_to_pdf(file_bytes: bytes, filename: str) -> bytes:
+def office_to_pdf(source, filename: str, out_path=None):
     """Convert PPTX/XLSX/DOCX/ODF to PDF.
 
     Primary path: headless LibreOffice (full fidelity). PPTX falls back to a
     built-in best-effort renderer when LibreOffice is unavailable/fails.
     """
+    filename = filename or (os.path.basename(str(source)) if isinstance(source, (str, os.PathLike)) else "")
     ext = os.path.splitext(filename.lower())[1]
     if ext not in OFFICE_EXTS:
         raise ValueError(
@@ -2059,7 +2176,7 @@ def office_to_pdf(file_bytes: bytes, filename: str) -> bytes:
     soffice = _find_soffice()
     if soffice:
         try:
-            return _soffice_convert(file_bytes, ext, soffice)
+            return _soffice_convert(source, ext, soffice, out_path=out_path)
         except Exception as exc:
             log.warning("LibreOffice conversion failed (%s); %s", exc,
                         "trying PPTX fallback" if ext == ".pptx" else "no fallback available")
@@ -2070,7 +2187,7 @@ def office_to_pdf(file_bytes: bytes, filename: str) -> bytes:
                 ) from exc
     if ext == ".pptx":
         try:
-            return _pptx_to_pdf_fallback(file_bytes)
+            return _pptx_to_pdf_fallback(source, out_path=out_path)
         except ValueError:
             raise
         except Exception as exc:
@@ -2085,30 +2202,44 @@ def batch_process(
     files: List[Tuple[str, bytes]],
     action: str = "compress",
     param: str = "",
-) -> bytes:
-    """Apply compress, watermark, protect, or repair to multiple PDFs and return a ZIP."""
+    out_path=None,
+):
+    """Apply compress, watermark, protect, or repair to multiple PDFs and return a ZIP.
+
+    Each item is (filename, bytes-or-path). With out_path the ZIP is written
+    straight there (each piece via a temp file, streamed into the archive);
+    otherwise ZIP bytes are returned.
+    """
+    import tempfile
+
     seen_names: set = set()
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fname, data in files:
-            if action == "compress":
-                out = compress_pdf(data, level=param or "medium")
-            elif action == "watermark":
-                out = watermark_pdf(data, text=param or "CONFIDENTIAL")
-            elif action == "protect":
-                if not param:
-                    raise ValueError("Password is required for batch protect.")
-                out = protect_pdf(data, password=param)
-            else:
-                out = repair_pdf(data)
-            safe_name = os.path.basename(fname) or "unnamed.pdf"
-            entry_name = f"processed_{safe_name}"
-            # Deduplicate ZIP entry names (same basename uploaded twice).
-            stem, dot, ext = entry_name.rpartition(".")
-            counter = 2
-            while entry_name in seen_names:
-                entry_name = f"{stem}_{counter}.{ext}" if dot else f"{entry_name}_{counter}"
-                counter += 1
-            seen_names.add(entry_name)
-            zf.writestr(entry_name, out)
-    return zip_buf.getvalue()
+    zip_target = out_path or io.BytesIO()
+    tmp_ctx = tempfile.TemporaryDirectory()
+    tmp = tmp_ctx.__enter__()
+    try:
+        with zipfile.ZipFile(zip_target, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname, data in files:
+                piece = os.path.join(tmp, f"piece_{len(seen_names)}.pdf")
+                if action == "compress":
+                    compress_pdf(data, level=param or "medium", out_path=piece)
+                elif action == "watermark":
+                    watermark_pdf(data, text=param or "CONFIDENTIAL", out_path=piece)
+                elif action == "protect":
+                    if not param:
+                        raise ValueError("Password is required for batch protect.")
+                    protect_pdf(data, password=param, out_path=piece)
+                else:
+                    repair_pdf(data, out_path=piece)
+                safe_name = os.path.basename(fname) or "unnamed.pdf"
+                entry_name = f"processed_{safe_name}"
+                # Deduplicate ZIP entry names (same basename uploaded twice).
+                stem, dot, ext = entry_name.rpartition(".")
+                counter = 2
+                while entry_name in seen_names:
+                    entry_name = f"{stem}_{counter}.{ext}" if dot else f"{entry_name}_{counter}"
+                    counter += 1
+                seen_names.add(entry_name)
+                zf.write(piece, entry_name)
+    finally:
+        tmp_ctx.__exit__(None, None, None)
+    return str(out_path) if out_path else zip_target.getvalue()
