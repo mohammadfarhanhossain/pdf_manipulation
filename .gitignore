@@ -9,6 +9,7 @@ storage/
 wheel_tmp/
 certs/
 pdfm-u2net/
+.tunnel/
 .agents/
 .claude/
 hf_space/__pycache__/

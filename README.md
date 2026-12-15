@@ -72,6 +72,18 @@ Deploy options from this repo:
   needed, but the filesystem is ephemeral (data resets on restart) and
   512 MB RAM is tight for LibreOffice — demo-grade only.
 
+**Instant public demo (no card, laptop on): Serveo tunnel.**
+Serveo gives a public HTTPS URL over plain SSH — no account or card:
+
+```powershell
+.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+ssh -R 80:localhost:8000 serveo.net   # prints https://<random>.serveousercontent.com
+```
+
+Free-tier visitors see a one-time warning page (click through; Pro removes it).
+The link lives only while both processes run on this machine — for an
+always-on link use the Render/VPS options above.
+
 **Zero-budget option (5–10 users, always-on): Oracle Cloud Always Free VM.**
 (Note: Oracle requires card verification at signup even though the VM
 itself is free — skip this path if you can't/won't do that.)
