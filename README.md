@@ -89,6 +89,14 @@ Deploy options from this repo:
   restart/redeploy) unless Supabase Storage sync is also configured
   (see *Cloud backends* above). 512 MB RAM is tight for LibreOffice —
   demo-grade only, fine for 5–10 users.
+- **Vercel (services mode):** root `vercel.json` defines a single public
+  `fastapi` service (`app`, entrypoint `app/main.py`) with a catch-all
+  rewrite — no internal services or bindings (the main app and the
+  `hf_space/` Gradio demo never call each other; the demo stays on
+  Hugging Face Spaces). Serverless limits apply: no
+  LibreOffice/Tesseract subprocess tools, tight bundle/timeout/memory
+  budgets, ephemeral filesystem — a degraded demo only. The full app
+  belongs on Render (above), a VPS, or locally via Docker.
 
 **Instant public demo (no card, laptop on): Serveo tunnel.**
 Serveo gives a public HTTPS URL over plain SSH — no account or card:
